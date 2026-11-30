@@ -460,17 +460,17 @@ function storePlacement(indicator: Indicator, store: string, hideMetaStatus = fa
   const position = storePlacementPosition(indicator, store);
   if (!position) return null;
   if (!hideMetaStatus && position.status === "good") {
-    return { label: `Atingiu a meta · ${position.bestRank}ª melhor loja no indicador ${indicator.label}`, kind: "best" as const };
+    return { label: `${position.bestRank}ª melhor`, kind: "best" as const };
   }
   if (!hideMetaStatus && position.status === "bad") {
-    return { label: `Não atingiu a meta · ${position.worstRank}ª pior loja no indicador ${indicator.label}`, kind: "worst" as const };
+    return { label: `${position.worstRank}ª pior`, kind: "worst" as const };
   }
   if (!hideMetaStatus && position.status === "unknown") {
-    return { label: `Meta não definida · ${position.rank}ª posição no indicador ${indicator.label}`, kind: "neutral" as const };
+    return { label: `${position.rank}ª posição`, kind: "neutral" as const };
   }
   return position.rank <= 7
-    ? { label: `${position.rank}ª melhor loja no indicador ${indicator.label}`, kind: "best" as const }
-    : { label: `${position.bottomRank}ª pior loja no indicador ${indicator.label}`, kind: "worst" as const };
+    ? { label: `${position.rank}ª melhor`, kind: "best" as const }
+    : { label: `${position.bottomRank}ª pior`, kind: "worst" as const };
 }
 
 function StorePlacement({ indicator, store, hideMetaStatus = false }: { indicator: Indicator; store: string; hideMetaStatus?: boolean }) {
@@ -867,12 +867,12 @@ function RankingSummary({ indicator, cycle = "", startDate = "", endDate = "", m
 }
 
 function MedalliaTable({ indicator, hideMetaStatus = false }: { indicator: Indicator; hideMetaStatus?: boolean }) {
-  return <div className="medallia-table-wrap"><table className="medallia-table"><thead><tr><th>Loja</th><th>Respostas</th><th>Resultado</th>{!hideMetaStatus && <th>Situação</th>}<th>{hideMetaStatus ? "Reclamações no período" : "Reclamações"}</th></tr></thead><tbody>{indicator.ranking.map((row) => {
+  return <div className="medallia-table-wrap"><table className="medallia-table"><thead><tr><th>Loja</th><th>Respostas</th><th>Resultado</th><th>{hideMetaStatus ? "Reclamações no período" : "Reclamações"}</th></tr></thead><tbody>{indicator.ranking.map((row) => {
     const records = indicator.records.filter((item) => item.store === row.store);
     const responses = records.reduce((sum, item) => sum + Number(item.volume || 0), 0);
     const complaints = records.filter((item) => item.complaints).map((item) => item.complaints).join(" • ");
     const complaintCount = records.reduce((sum, item) => sum + medalliaComplaintCount(item.complaints), 0);
-    return <tr key={row.store}><th><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></th><td>{integer.format(responses)}</td><td><strong>{formatValue(row.value, "medallia")}</strong><StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} /></td>{!hideMetaStatus && <td><Badge status={row.status} /></td>}<td className={hideMetaStatus ? "medallia-complaint-count" : "medallia-table-complaint"}>{hideMetaStatus ? integer.format(complaintCount) : complaints || "—"}</td></tr>;
+    return <tr key={row.store}><th><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></th><td>{integer.format(responses)}</td><td><div className="medallia-result-line"><strong>{formatValue(row.value, "medallia")}</strong>{!hideMetaStatus && <Badge status={row.status} />}<StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} /></div></td><td className={hideMetaStatus ? "medallia-complaint-count" : "medallia-table-complaint"}>{hideMetaStatus ? integer.format(complaintCount) : complaints || "—"}</td></tr>;
   })}</tbody></table></div>;
 }
 

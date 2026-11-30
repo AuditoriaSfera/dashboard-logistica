@@ -122,7 +122,7 @@ button:focus-visible, select:focus-visible { outline: 3px solid #9eb0f0; outline
 .badge.warning { color: var(--warn); background: var(--warn-soft); }
 .badge.bad { color: var(--bad); background: var(--bad-soft); }
 .badge.unknown { color: var(--unknown); background: var(--unknown-soft); }
-.store-placement { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font-size: 10px; font-weight: 750; line-height: 1.25; white-space: normal; }
+.store-placement { display: inline-flex; align-items: center; width: max-content; max-width: 100%; box-sizing: border-box; padding: 2px 6px; border-radius: 999px; font-size: 9px; font-weight: 750; line-height: 1.15; white-space: nowrap; }
 .store-placement.best { color: #14724e; background: #e7f5ed; }
 .store-placement.worst { color: #b4232b; background: #fff0ef; }
 .store-placement.neutral { color: #475467; background: #eef2f6; }
@@ -153,7 +153,10 @@ button:focus-visible, select:focus-visible { outline: 3px solid #9eb0f0; outline
 .medallia-table tbody th { width: 170px; font-weight: 700; }
 .medallia-table tbody th span, .medallia-table tbody th small { display: block; }
 .medallia-table tbody th small { color: var(--muted); font-size: 10px; margin-top: 3px; font-weight: 600; }
-.medallia-table td:nth-child(2), .medallia-table td:nth-child(3) { white-space: nowrap; }
+.medallia-table td:nth-child(2) { white-space: nowrap; }
+.medallia-result-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; white-space: nowrap; }
+.medallia-result-line > strong { margin-right: 2px; }
+.medallia-result-line .badge { padding: 3px 7px; font-size: 9px; white-space: nowrap; }
 .medallia-table-complaint { min-width: 360px; color: #4d5a70; line-height: 1.4; }
 .medallia-complaint-count { min-width: 150px; white-space: nowrap; font-weight: 700; color: #26334a; }
 .indicator-detail-table-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid #e1e5ec; border-radius: 8px; }
