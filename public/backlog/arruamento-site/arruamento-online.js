@@ -17,7 +17,10 @@
         const response = await fetch('/api/arruamento-portal/snapshots', { credentials: 'same-origin', cache: 'no-store' });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Não foi possível consultar o Arruamento online.');
-        options.setData(result);
+        const snapshots = Array.isArray(result.snapshots)
+          ? result.snapshots.filter((snapshot) => snapshot && Array.isArray(snapshot.rows))
+          : [];
+        options.setData({ ...result, snapshots });
         status(`Dados do portal atualizados · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
       } catch (error) {
         status(error instanceof Error ? error.message : 'Não foi possível atualizar os dados do portal.');

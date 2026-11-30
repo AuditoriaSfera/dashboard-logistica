@@ -106,7 +106,10 @@ export async function GET(request: Request) {
   const admin = access.user.accountType === "admin";
   const stored = await listArruamentoPortalSnapshots(sql, access.user.stores, admin);
   const listing = await listArruamentoPortalSources(sql, access.user.stores, admin);
-  const snapshots = new Map(stored.map((snapshot: any) => [`${snapshot.year}-${snapshot.cycle}|${snapshot.code}`, snapshot]));
+  // Snapshots antigos/incompletos não podem bloquear a reconstrução pelas planilhas fonte.
+  const snapshots = new Map(stored
+    .filter((snapshot: any) => snapshot?.parserVersion === 3 && Array.isArray(snapshot.rows) && snapshot.rows.length > 0 && Number(snapshot.checks?.matchedSkus) > 0)
+    .map((snapshot: any) => [`${snapshot.year}-${snapshot.cycle}|${snapshot.code}`, snapshot]));
   const groups = new Map<string, any[]>();
   for (const source of listing.sources) {
     const key = `${source.year}-${source.cycle}|${source.store_code || source.store}`;

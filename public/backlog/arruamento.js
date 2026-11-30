@@ -5,7 +5,7 @@ window.SferaArruamentoMount = function (root) {
   const section = document.createElement('section');
   section.id = 'arruamentoView';
   section.hidden = true;
-  section.innerHTML = '<iframe title="Módulo de Arruamento Sfera" src="/backlog/arruamento-site/index.html?dashboard=1" loading="lazy" referrerpolicy="same-origin"></iframe>';
+  section.innerHTML = '<iframe title="Módulo de Arruamento Sfera" src="/backlog/arruamento-site/index.html?dashboard=1&refresh=3" loading="lazy" referrerpolicy="same-origin"></iframe>';
   const footer = main.querySelector('footer');
   if (footer) main.insertBefore(section, footer); else main.appendChild(section);
 
