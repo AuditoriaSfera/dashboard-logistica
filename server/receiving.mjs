@@ -62,11 +62,11 @@ const invoiceFromRow = (row) => {
     entryRegisteredByType: row.entry_registered_by_type || null, createdBy: row.created_by_name,
     createdAt: row.created_at, updatedAt: row.updated_at,
     conferenceDays: entryDate ? elapsedDays : null,
-    // Sem entrada confirmada, a revisão feita no segundo dia útil já fecha
-    // o prazo: se a NF continuou sem entrada após essa revisão, marca atraso.
+    // Sem entrada confirmada, só marca atraso depois que os dois dias do prazo
+    // passaram por completo. O segundo dia ainda pode receber entrada hoje.
     lateDays: entryDate
       ? Math.max(0, elapsedDays - 2)
-      : elapsedDays >= 2 ? Math.max(1, elapsedDays - 2) : 0,
+      : Math.max(0, elapsedDays - 2),
   };
 };
 
