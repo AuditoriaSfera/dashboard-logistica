@@ -7,6 +7,7 @@ export const RECEIVING_CUTOVER_DATE = "2026-11-26";
 const TEXT_ARRAY = 1009;
 export const normalizeInvoice = (value) => String(value ?? "").trim().replace(/\D/g, "").replace(/^0+(?=\d)/, "");
 const dateOnly = (value) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? "").slice(0, 10);
+const saoPauloToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const projectRoot = fs.existsSync(path.join(process.cwd(), "config", "cycles.json")) ? process.cwd() : path.resolve(process.cwd(), "..");
 const CYCLES = JSON.parse(fs.readFileSync(path.join(projectRoot, "config", "cycles.json"), "utf8"));
 const canonicalStoreCodes = {
@@ -47,16 +48,27 @@ export function cycleForReceivingDate(date) {
   return null;
 }
 
-const invoiceFromRow = (row) => ({
-  id: row.id, invoiceNumber: row.invoice_number, invoiceKey: row.invoice_key, storeCode: row.store_code,
-  store: row.store_name, receivedDate: dateOnly(row.received_date), volumes: Number(row.volumes),
-  entryDate: row.entry_date ? dateOnly(row.entry_date) : null, entryImportFile: row.entry_import_file || null,
-  entryImportedAt: row.entry_imported_at || null, entryRegisteredBy: row.entry_registered_by_name || null,
-  entryRegisteredByType: row.entry_registered_by_type || null, createdBy: row.created_by_name,
-  createdAt: row.created_at, updatedAt: row.updated_at,
-  conferenceDays: row.entry_date ? receivingElapsedDays(dateOnly(row.received_date), dateOnly(row.entry_date), row.store_code) : null,
-  lateDays: row.entry_date ? Math.max(0, receivingElapsedDays(dateOnly(row.received_date), dateOnly(row.entry_date), row.store_code) - 2) : null,
-});
+const invoiceFromRow = (row) => {
+  const receivedDate = dateOnly(row.received_date);
+  const entryDate = row.entry_date ? dateOnly(row.entry_date) : null;
+  const elapsedDays = entryDate
+    ? receivingElapsedDays(receivedDate, entryDate, row.store_code)
+    : receivingElapsedDays(receivedDate, saoPauloToday(), row.store_code);
+  return {
+    id: row.id, invoiceNumber: row.invoice_number, invoiceKey: row.invoice_key, storeCode: row.store_code,
+    store: row.store_name, receivedDate, volumes: Number(row.volumes),
+    entryDate, entryImportFile: row.entry_import_file || null,
+    entryImportedAt: row.entry_imported_at || null, entryRegisteredBy: row.entry_registered_by_name || null,
+    entryRegisteredByType: row.entry_registered_by_type || null, createdBy: row.created_by_name,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+    conferenceDays: entryDate ? elapsedDays : null,
+    // Sem entrada confirmada, a revisão feita no segundo dia útil já fecha
+    // o prazo: se a NF continuou sem entrada após essa revisão, marca atraso.
+    lateDays: entryDate
+      ? Math.max(0, elapsedDays - 2)
+      : elapsedDays >= 2 ? Math.max(1, elapsedDays - 2) : 0,
+  };
+};
 
 /** @param {any} sql @param {string[] | null} [storeCodes] */
 export async function listReceivingInvoices(sql, storeCodes = null) {
@@ -116,22 +128,23 @@ export function applyReceivingRegisterToDashboard(snapshot, invoices) {
     const date = String(row.date || row.periodEnd || row.periodStart || "").slice(0, 10);
     return !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < RECEIVING_CUTOVER_DATE;
   });
-  const registered = invoices.filter((invoice) => invoice.entryDate && invoice.receivedDate >= RECEIVING_CUTOVER_DATE).map((invoice) => {
-    const elapsed = receivingElapsedDays(invoice.receivedDate, invoice.entryDate, invoice.storeCode);
-    const within = elapsed <= 2;
+  const counted = invoices.filter((invoice) => invoice.receivedDate >= RECEIVING_CUTOVER_DATE && (invoice.entryDate || invoice.lateDays > 0)).map((invoice) => {
+    const assessedDate = invoice.entryDate || saoPauloToday();
+    const elapsed = receivingElapsedDays(invoice.receivedDate, assessedDate, invoice.storeCode);
+    const within = Boolean(invoice.entryDate) && elapsed <= 2;
     const cycle = cycleForReceivingDate(invoice.receivedDate);
     return {
       indicator: "recebimento", storeCode: invoice.storeCode, store: invoice.store, cycle,
       sourceRow: null, date: `${invoice.receivedDate}T00:00:00.000Z`, periodStart: `${invoice.receivedDate}T00:00:00.000Z`,
-      periodEnd: `${invoice.entryDate}T00:00:00.000Z`, value: within ? 1 : 0, target: 1,
+      periodEnd: `${assessedDate}T00:00:00.000Z`, value: within ? 1 : 0, target: 1,
       numerator: within ? 1 : 0, denominator: 1, statusSource: within ? "Dentro do prazo" : "Fora do prazo",
-      notes: null, raw: { conferenceDays: elapsed, slaDays: 2, invoice: invoice.invoiceKey, receivingVolumes: invoice.volumes, receivingVolumeSource: "registro", receivingSheetRow: null, entryDate: invoice.entryDate, creator: invoice.createdBy },
+      notes: null, raw: { conferenceDays: invoice.entryDate ? elapsed : null, overdueReviewDays: invoice.entryDate ? null : elapsed, slaDays: 2, invoice: invoice.invoiceKey, receivingVolumes: invoice.volumes, receivingVolumeSource: "registro", receivingSheetRow: null, entryDate: invoice.entryDate, entryPending: !invoice.entryDate, creator: invoice.createdBy },
     };
   });
-  const records = [...historical, ...registered];
+  const records = [...historical, ...counted];
   const storeCodes = new Map((snapshot.stores || []).map((store) => [store.store, store.storeCode]));
   const stores = [...(snapshot.stores || [])];
-  for (const row of registered) if (row.store && !storeCodes.has(row.store)) {
+  for (const row of counted) if (row.store && !storeCodes.has(row.store)) {
     storeCodes.set(row.store, row.storeCode);
     stores.push({
       store: row.store, storeCode: row.storeCode,
@@ -142,7 +155,7 @@ export function applyReceivingRegisterToDashboard(snapshot, invoices) {
   }
   return {
     ...snapshot,
-    filters: { ...snapshot.filters, stores: [...new Set([...(snapshot.filters?.stores || []), ...registered.map((row) => row.store)])] },
+    filters: { ...snapshot.filters, stores: [...new Set([...(snapshot.filters?.stores || []), ...counted.map((row) => row.store)])] },
     stores,
     indicators: { ...snapshot.indicators, recebimento: { ...existing, records } },
   };
