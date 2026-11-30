@@ -93,6 +93,65 @@ function cyclesInAnalysisRange(cycle: string, startDate: string, endDate: string
   if (!rangeStart || !rangeEnd || rangeStart > rangeEnd) return 1;
   return Math.max(1, Object.values(CYCLE_PERIODS).filter((period) => period.start <= rangeEnd && period.end >= rangeStart).length);
 }
+const RJ_STORE_CODES = new Set(["19826", "20740", "21044", "21483"]);
+function shiftIsoDate(day: string, amount: number) {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + amount);
+  return date.toISOString().slice(0, 10);
+}
+function easterSundayIso(year: number) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), date = (h + l - 7 * m + 114) % 31 + 1;
+  return new Date(Date.UTC(year, month - 1, date)).toISOString().slice(0, 10);
+}
+function isOperationalHoliday(day: string, storeCode: string) {
+  const year = Number(day.slice(0, 4));
+  const fixed = new Set(["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"]);
+  const easter = easterSundayIso(year);
+  return fixed.has(day.slice(5)) || day === shiftIsoDate(easter, -2)
+    || (RJ_STORE_CODES.has(storeCode) && (day.endsWith("-04-23") || day === shiftIsoDate(easter, -47) || day === shiftIsoDate(easter, 60)));
+}
+function indicatorMaturityEnd(indicatorId: string, cycle: string, storeCodes: Array<string | null | undefined>, lastDate?: string) {
+  if (indicatorId !== "retirada" && indicatorId !== "recebimento") return null;
+  const period = CYCLE_PERIODS[cycle];
+  if (!period) return null;
+  const baseDate = lastDate && lastDate < period.end ? lastDate : period.end;
+  const qualifyingDays = indicatorId === "retirada" ? 4 : 3;
+  const codes = [...new Set(storeCodes.filter((code): code is string => Boolean(code)))];
+  if (!codes.length) codes.push("");
+  return codes.reduce((latest, storeCode) => {
+    let date = baseDate, elapsed = 0;
+    for (let days = 0; days < 21 && elapsed < qualifyingDays; days += 1) {
+      date = shiftIsoDate(date, 1);
+      const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+      const weekend = indicatorId === "retirada" ? weekday === 0 || weekday === 6 : weekday === 0;
+      if (!weekend && !isOperationalHoliday(date, storeCode)) elapsed += 1;
+    }
+    return date > latest ? date : latest;
+  }, baseDate);
+}
+function saoPauloToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function maturityCycleForRange(cycle: string, startDate: string, endDate: string) {
+  if (cycle) return cycle;
+  if (!startDate && !endDate) return "";
+  const firstCycleDate = Object.values(CYCLE_PERIODS).map((period) => period.start).sort()[0] || "";
+  const rangeStart = startDate || firstCycleDate, rangeEnd = endDate || saoPauloToday();
+  const matches = Object.entries(CYCLE_PERIODS).filter(([, period]) => period.start <= rangeEnd && period.end >= rangeStart);
+  return matches.length === 1 ? matches[0][0] : "";
+}
+function indicatorMaturityEndForRange(indicatorId: string, cycle: string, startDate: string, endDate: string, storeCodes: Array<string | null | undefined>) {
+  const maturityCycle = maturityCycleForRange(cycle, startDate, endDate);
+  if (!maturityCycle) return null;
+  return indicatorMaturityEnd(indicatorId, maturityCycle, storeCodes, endDate);
+}
+function isCycleMaturityPending(indicatorId: string, cycle: string, startDate: string, endDate: string, storeCodes: Array<string | null | undefined>) {
+  const maturityEnd = indicatorMaturityEndForRange(indicatorId, cycle, startDate, endDate, storeCodes);
+  return Boolean(maturityEnd && saoPauloToday() <= maturityEnd);
+}
 const isInformational = (id: string) => INFORMATIONAL_INDICATORS.has(id);
 const isWithdrawal = (id: string) => id === "retirada";
 const trendUnit = (id: string) => COUNT_INDICATORS.has(id) ? "quantidade do total" : "percentual do total (%)";
@@ -456,12 +515,13 @@ function RankingAttentionList({ entries, period }: { entries: StoreAttentionEntr
   })}</div> : <p className="muted">Nenhuma loja está fora das 7 melhores posições neste período.</p>}</article>;
 }
 
-function KpiCard({ indicator, onOpen, storeSelected = false, storeName, hideMetaStatus = false }: { indicator: Indicator; onOpen: () => void; storeSelected?: boolean; storeName?: string; hideMetaStatus?: boolean }) {
+function KpiCard({ indicator, onOpen, storeSelected = false, storeName, hideMetaStatus = false, maturityEnd = null }: { indicator: Indicator; onOpen: () => void; storeSelected?: boolean; storeName?: string; hideMetaStatus?: boolean; maturityEnd?: string | null }) {
   const statusOnly = isWithdrawal(indicator.id);
   return (
     <button className="kpi-card" onClick={onOpen}>
       <span className="kpi-label">{indicator.label}</span>
       <strong>{hideMetaStatus ? formatResult(indicator.current, indicator.id) : statusOnly ? storeSelected ? STATUS[indicator.current.status].label : "\u00a0" : formatResult(indicator.current, indicator.id)}</strong>
+      {maturityEnd && <span className="kpi-delta">Apuração até {formatDay(maturityEnd)}</span>}
       {storeName && <StorePlacement indicator={indicator} store={storeName} />}
       {!hideMetaStatus && <><span className="kpi-meta">{isInformational(indicator.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(indicator.id, indicator.current.target)}`}</span><span className="kpi-delta">{statusOnly ? "Resultado exibido por loja" : isInformational(indicator.id) ? "Indicador informativo" : deltaText(indicator.current.value, indicator.current.target, indicator.direction, indicator.id)}</span>{(!statusOnly || storeSelected) && <Badge status={indicator.current.status} informational={isInformational(indicator.id)} />}</>}
       <ChevronRight className="kpi-arrow" size={17} />
@@ -716,16 +776,26 @@ function IndicatorDetailTable({ indicator, onStore, currentUser, cycle, hideMeta
 }
 
 function indicatorScopeInfo(indicator: Indicator, cycle: string, startDate: string, endDate: string) {
-  const today = new Date();
-  const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  const todayIso = iso(today);
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  const yesterdayIso = iso(yesterday);
+  const todayIso = saoPauloToday();
+  const yesterdayIso = shiftIsoDate(todayIso, -1);
   const cyclePeriod = cycle ? CYCLE_PERIODS[cycle] : null;
   const activePeriod = cyclePeriod || (!startDate && !endDate
     ? Object.values(CYCLE_PERIODS).find((period) => period.start <= todayIso && period.end >= todayIso)
     : null);
   const cycleInProgress = Boolean(activePeriod && activePeriod.end > yesterdayIso && activePeriod.start <= todayIso);
+  const activeCycle = !cycle && !startDate && !endDate
+    ? Object.entries(CYCLE_PERIODS).find(([, period]) => period.start <= todayIso && period.end >= todayIso)?.[0] || ""
+    : "";
+  const maturityCycle = maturityCycleForRange(cycle, startDate, endDate) || activeCycle;
+  const maturityEnd = maturityCycle
+    ? indicatorMaturityEnd(indicator.id, maturityCycle, indicator.ranking.map((row) => row.storeCode), endDate)
+    : null;
+  const maturityPending = Boolean(maturityEnd && todayIso <= maturityEnd);
+  const maturityMessage = maturityPending
+    ? (Boolean(CYCLE_PERIODS[maturityCycle] && CYCLE_PERIODS[maturityCycle].end >= todayIso)
+      ? `Apuração de ${indicator.label} em andamento — após o encerramento do ciclo, aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`
+      : `Prorrogação da apuração de ${indicator.label} — aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`)
+    : "";
   const firstCycleStart = Object.values(CYCLE_PERIODS).map((period) => period.start).sort()[0] || "";
   const sourceDates = indicator.records.map((row) => dateOnly(row.date || row.periodEnd || row.periodStart)).filter((value): value is string => Boolean(value));
   const sourceStart = sourceDates.sort()[0] || "";
@@ -745,11 +815,14 @@ function indicatorScopeInfo(indicator: Indicator, cycle: string, startDate: stri
   const range = effectiveStart && effectiveEnd ? `${formatDay(effectiveStart)} a ${formatDay(effectiveEnd)}` : effectiveStart ? `${formatDay(effectiveStart)} a sem dados` : "período disponível";
   return {
     label: `${cycle ? `Ciclo ${cycle}` : "Todos os ciclos"} · ${range}`,
-    partial: cycleInProgress && !endDate,
-    partialMessage: cycle ? "Resultado parcial — o ciclo ainda está em andamento." : "Período acumulado até ontem — o ciclo atual ainda está em andamento.",
+    partial: (cycleInProgress && !endDate) || maturityPending,
+    partialMessage: maturityPending
+      ? maturityMessage
+      : cycle ? "Resultado parcial — o ciclo ainda está em andamento." : "Período acumulado até ontem — o ciclo atual ainda está em andamento.",
     endDate: effectiveEnd,
     latestSourceDate,
     expectedEnd,
+    maturityEnd: maturityPending ? maturityEnd : null,
   };
 }
 
@@ -757,7 +830,7 @@ function RankingSummary({ indicator, cycle = "", startDate = "", endDate = "", m
   const scope = indicatorScopeInfo(indicator, cycle, startDate, endDate);
   const periodNote = <>
     <p className="ranking-period">Período do resultado: <strong>{scope.label}</strong></p>
-    {scope.partial && <p className="ranking-period ranking-period-partial" role="status"><strong>{scope.partialMessage}</strong> O período exibido vai até {formatDay(scope.endDate)}. O dado mais recente recebido é de {formatDay(scope.latestSourceDate) || "data não informada"}; essa data não define o fim do período. {scope.expectedEnd && <>Encerramento oficial do ciclo atual: {formatDay(scope.expectedEnd)}.</>}</p>}
+    {scope.partial && <p className="ranking-period ranking-period-partial" role="status"><strong>{scope.partialMessage}</strong> O período exibido vai até {formatDay(scope.endDate)}. O dado mais recente recebido é de {formatDay(scope.latestSourceDate) || "data não informada"}; essa data não define o fim do período. {scope.expectedEnd && <>Encerramento oficial do ciclo: {formatDay(scope.expectedEnd)}.</>} {scope.maturityEnd && <>A meta só será fechada após {formatDay(scope.maturityEnd)}, para considerar os pedidos e recebimentos do fim do ciclo.</>}</p>}
   </>;
   if (indicator.id === "recebimento") {
     const receivedNfs = indicator.records.length;
@@ -781,7 +854,7 @@ function MedalliaTable({ indicator, hideMetaStatus = false }: { indicator: Indic
   })}</tbody></table></div>;
 }
 
-function Matrix({ data, onStore, hideMetaStatus = false }: { data: DashboardData; onStore: (store: string) => void; hideMetaStatus?: boolean }) {
+function Matrix({ data, onStore, hideMetaStatus = false, pendingIndicators = new Set<string>() }: { data: DashboardData; onStore: (store: string) => void; hideMetaStatus?: boolean; pendingIndicators?: Set<string> }) {
   const visible = data.filters.indicators.slice(0, 9);
   return (
     <div className="table-wrap">
@@ -792,7 +865,7 @@ function Matrix({ data, onStore, hideMetaStatus = false }: { data: DashboardData
             <th><button onClick={() => onStore(entry.store)}>{entry.store}<small>{entry.storeCode || "Código não informado"}</small></button></th>
             {visible.map((item) => {
               const result = entry.indicators[item.id] || { status: "unknown" as StatusKey, value: null, target: null };
-              if (hideMetaStatus) return <td key={item.id}><strong className="matrix-result">{formatResult(result, item.id)}</strong><StorePlacement indicator={data.indicators[item.id]} store={entry.store} /></td>;
+              if (hideMetaStatus || pendingIndicators.has(item.id)) return <td key={item.id}><strong className="matrix-result">{formatResult(result, item.id)}</strong><StorePlacement indicator={data.indicators[item.id]} store={entry.store} /></td>;
               const meta = STATUS[result.status] || STATUS.unknown;
               const label = isInformational(item.id) ? "Apenas visualização" : meta.label;
               const targetLabel = isInformational(item.id) ? "Sem meta" : `Meta: ${formatTarget(item.id, result.target)}`;
@@ -1246,6 +1319,8 @@ export default function Home() {
     if (!workingData) return [];
     return Object.values(workingData.indicators).filter((item) => !indicatorFilter || item.id === indicatorFilter);
   }, [workingData, indicatorFilter]);
+  const isMaturityPending = (id: string) => isCycleMaturityPending(id, cycle, startDate, endDate, workingData?.indicators[id]?.ranking.map((row) => row.storeCode) || []);
+  const hideMetaForIndicator = (indicator: Indicator) => hideMetaStatus || isMaturityPending(indicator.id);
   const attentionEntries = useMemo<StoreAttentionEntry[]>(() => {
     if (!workingData) return [];
     return workingData.stores.map((storeEntry) => {
@@ -1257,7 +1332,7 @@ export default function Home() {
           const cycleName = cycleForRecord(row) || "Sem ciclo";
           recordsByCycle.set(cycleName, [...(recordsByCycle.get(cycleName) || []), row]);
         });
-        const cycles = [...recordsByCycle.entries()].map(([cycleName, rows]) => ({
+        const cycles = [...recordsByCycle.entries()].filter(([cycleName]) => cycleName === "Sem ciclo" || !isCycleMaturityPending(indicator.id, cycleName, startDate, endDate, indicator.ranking.map((row) => row.storeCode))).map(([cycleName, rows]) => ({
           cycle: cycleName,
           result: aggregateRows(rows, indicator),
         })).sort((a, b) => {
@@ -1285,10 +1360,12 @@ export default function Home() {
   const chosen = workingData?.indicators[activeIndicator] || filteredIndicators[0];
   const storeRow = workingData?.stores.find((item) => item.store === activeStore);
   const hideMetaStatus = cyclesInAnalysisRange(cycle, startDate, endDate) >= 2;
+  const chosenHideMetaStatus = chosen ? hideMetaForIndicator(chosen) : hideMetaStatus;
+  const hideFilterStatus = hideMetaStatus || Boolean(indicatorFilter && isMaturityPending(indicatorFilter));
   useEffect(() => {
-    if (hideMetaStatus && statusFilter) setStatusFilter("");
-  }, [hideMetaStatus, statusFilter]);
-  const currentStatuses = workingData ? Object.values(workingData.indicators).map((item) => item.current.status) : [];
+    if (hideFilterStatus && statusFilter) setStatusFilter("");
+  }, [hideFilterStatus, statusFilter]);
+  const currentStatuses = workingData ? Object.entries(workingData.indicators).filter(([id]) => !isMaturityPending(id)).map(([, item]) => item.current.status) : [];
   const good = currentStatuses.filter((item) => item === "good").length;
   const bad = currentStatuses.filter((item) => item === "bad").length;
   const rotationEntries = useMemo(() => {
@@ -1351,7 +1428,7 @@ export default function Home() {
         {error && <p className="error-text" role="alert">{error}</p>}
         {sourceWarning && <p className="error-text" role="status">{sourceWarning}</p>}
 
-        {view !== "history" && view !== "backlog" && view !== "receiving" && <Filters data={data} store={store} setStore={setStore} cycle={cycle} setCycle={setCycle} startDate={startDate} setStartDate={setStartDate} endDate={endDate} setEndDate={setEndDate} indicator={indicatorFilter} setIndicator={setIndicatorFilter} status={statusFilter} setStatus={setStatusFilter} hideMetaStatus={hideMetaStatus} />}
+        {view !== "history" && view !== "backlog" && view !== "receiving" && <Filters data={data} store={store} setStore={setStore} cycle={cycle} setCycle={setCycle} startDate={startDate} setStartDate={setStartDate} endDate={endDate} setEndDate={setEndDate} indicator={indicatorFilter} setIndicator={setIndicatorFilter} status={statusFilter} setStatus={setStatusFilter} hideMetaStatus={hideFilterStatus} />}
 
         <div className="content">
           {view === "backlog" && <BacklogPortal userId={currentUser.id} initialView={portalSection} xlsx={XLSX} />}
@@ -1359,41 +1436,41 @@ export default function Home() {
           {authError && <p className="auth-message access-error" role="alert">{authError}</p>}
           {view === "overview" && <>
             <section className="page-head"><div><span className="eyebrow">Visão executiva</span><h1>Visão Geral da Operação</h1><p>{hideMetaStatus ? "Resultados consolidados das lojas no período selecionado." : "O que está saudável, onde agir e quais lojas exigem atenção."}</p></div><span className="data-chip">{filteredIndicators.reduce((sum, item) => sum + item.records.length, 0).toLocaleString("pt-BR")} registros no recorte</span></section>
-            {rotationEntry && <section className={`panel overview-rotation-card${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>Resumo rotativo</h2><p>Visão 360° de cada loja, com todos os indicadores.</p></div><span className="rotation-timer">Troca após 10s sem interação</span></div><div className="rotation-store-card"><div className="rotation-heading"><span>Visão 360° da loja</span><strong>{rotationEntry.store.store}</strong><small>{rotationEntry.store.storeCode || "—"}</small></div><div className="rotation-store-metrics">{filteredIndicators.map((metric) => { const result = rotationEntry.store.indicators[metric.id]; return <div key={metric.id}><span>{metric.label}</span><strong><ResultValue result={result} id={metric.id} /></strong><StorePlacement indicator={workingData.indicators[metric.id]} store={rotationEntry.store.store} />{!hideMetaStatus && <Badge status={result?.status || "unknown"} informational={isInformational(metric.id)} />}</div>; })}</div></div><div className="rotation-dots" aria-label="Navegação do resumo rotativo"><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition - 1 + rotationTotal) % rotationTotal); }}>‹</button><span>{rotationPosition + 1} / {rotationTotal}</span><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition + 1) % rotationTotal); }}>›</button></div></section>}
+            {rotationEntry && <section className={`panel overview-rotation-card${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>Resumo rotativo</h2><p>Visão 360° de cada loja, com todos os indicadores.</p></div><span className="rotation-timer">Troca após 10s sem interação</span></div><div className="rotation-store-card"><div className="rotation-heading"><span>Visão 360° da loja</span><strong>{rotationEntry.store.store}</strong><small>{rotationEntry.store.storeCode || "—"}</small></div><div className="rotation-store-metrics">{filteredIndicators.map((metric) => { const result = rotationEntry.store.indicators[metric.id]; return <div key={metric.id}><span>{metric.label}</span><strong><ResultValue result={result} id={metric.id} /></strong><StorePlacement indicator={workingData.indicators[metric.id]} store={rotationEntry.store.store} />{!hideMetaForIndicator(workingData.indicators[metric.id]) && <Badge status={result?.status || "unknown"} informational={isInformational(metric.id)} />}</div>; })}</div></div><div className="rotation-dots" aria-label="Navegação do resumo rotativo"><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition - 1 + rotationTotal) % rotationTotal); }}>‹</button><span>{rotationPosition + 1} / {rotationTotal}</span><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition + 1) % rotationTotal); }}>›</button></div></section>}
             <section className="summary-grid">
               <article><Building2 /><span>Lojas analisadas</span><strong>{workingData.stores.length}</strong></article>
               {hideMetaStatus ? <article><BarChart3 /><span>Ciclos no período</span><strong>{cyclesInAnalysisRange(cycle, startDate, endDate)}</strong></article> : <><article><CircleGauge /><span>Indicadores dentro</span><strong>{good}</strong></article><article><AlertTriangle /><span>Indicadores fora</span><strong>{bad}</strong></article></>}
             </section>
-            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length > 0} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaStatus} onOpen={() => openIndicator(item.id)} />)}</div></section>
+            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || isMaturityPending(item.id) || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length > 0} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaForIndicator(item)} maturityEnd={isMaturityPending(item.id) ? indicatorMaturityEndForRange(item.id, cycle, startDate, endDate, item.ranking.map((row) => row.storeCode)) : null} onOpen={() => openIndicator(item.id)} />)}</div></section>
             <section className="two-col">
-              <article className="panel"><div className="section-title"><div><h2>{evolutionIndicator ? (isWithdrawal(evolutionIndicator.id) ? evolutionIndicator.label : trendTitle(evolutionIndicator)) : "Evolução do indicador"}</h2><p>{evolutionIndicator ? `Valores exibidos em ${trendUnit(evolutionIndicator.id)}.` : "Selecione um indicador"}</p></div></div>{evolutionIndicator && (isWithdrawal(evolutionIndicator.id) ? <Ranking indicator={evolutionIndicator} onStore={openStore} hideMetaStatus={hideMetaStatus} showPlacement /> : <Trend indicator={evolutionIndicator} selectedCycle={cycle} hideMetaStatus={hideMetaStatus} />)}</article>
+              <article className="panel"><div className="section-title"><div><h2>{evolutionIndicator ? (isWithdrawal(evolutionIndicator.id) ? evolutionIndicator.label : trendTitle(evolutionIndicator)) : "Evolução do indicador"}</h2><p>{evolutionIndicator ? `Valores exibidos em ${trendUnit(evolutionIndicator.id)}.` : "Selecione um indicador"}</p></div></div>{evolutionIndicator && (isWithdrawal(evolutionIndicator.id) ? <Ranking indicator={evolutionIndicator} onStore={openStore} hideMetaStatus={hideMetaForIndicator(evolutionIndicator)} showPlacement /> : <Trend indicator={evolutionIndicator} selectedCycle={cycle} hideMetaStatus={hideMetaForIndicator(evolutionIndicator)} />)}</article>
             </section>
-            {currentUser.accountType === "admin" && <section className="panel"><div className="section-title"><div><h2>Mapa de performance</h2><p>Clique em uma loja para abrir a visão 360°.</p></div></div><Matrix data={presentationData || workingData} onStore={openStore} hideMetaStatus={hideMetaStatus} /></section>}
+            {currentUser.accountType === "admin" && <section className="panel"><div className="section-title"><div><h2>Mapa de performance</h2><p>Clique em uma loja para abrir a visão 360°.</p></div></div><Matrix data={presentationData || workingData} onStore={openStore} hideMetaStatus={hideMetaStatus} pendingIndicators={new Set(filteredIndicators.filter((item) => isMaturityPending(item.id)).map((item) => item.id))} /></section>}
           </>}
 
           {view === "indicator" && chosen && <>
-            <section className="page-head"><div><span className="eyebrow">Indicador</span><h1>{chosen.label}</h1><p>{hideMetaStatus ? "Resultado consolidado do período selecionado." : "Meta, evolução, ranking e registros normalizados."}</p></div><div className="page-head-actions"><button className="refresh" type="button" onClick={() => exportIndicatorExcel(chosen, { cycle, startDate, endDate, stores: store, status: hideMetaStatus ? "" : statusFilter }, data.source.fileName)}><Download size={16} />Exportar Excel</button>{!hideMetaStatus && (!isWithdrawal(chosen.id) || store.length > 0) && <Badge status={chosen.current.status} informational={isInformational(chosen.id)} />}</div></section>
-             <section className={`summary-grid ${hideMetaStatus ? "" : "three"}`}><article><span>{hideMetaStatus ? "Resultado do período" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{isWithdrawal(chosen.id) && !hideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!hideMetaStatus && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>
+            <section className="page-head"><div><span className="eyebrow">Indicador</span><h1>{chosen.label}</h1><p>{chosenHideMetaStatus ? "Resultado consolidado do período selecionado." : "Meta, evolução, ranking e registros normalizados."}</p></div><div className="page-head-actions"><button className="refresh" type="button" onClick={() => exportIndicatorExcel(chosen, { cycle, startDate, endDate, stores: store, status: chosenHideMetaStatus ? "" : statusFilter }, data.source.fileName)}><Download size={16} />Exportar Excel</button>{!chosenHideMetaStatus && (!isWithdrawal(chosen.id) || store.length > 0) && <Badge status={chosen.current.status} informational={isInformational(chosen.id)} />}</div></section>
+             <section className={`summary-grid ${chosenHideMetaStatus ? "" : "three"}`}><article><span>{chosenHideMetaStatus ? "Resultado do período" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{isWithdrawal(chosen.id) && !chosenHideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!chosenHideMetaStatus && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>
              {isWithdrawal(chosen.id)
-                  ? <><section className="panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} /><IndicatorDetailTable indicator={chosen} onStore={openStore} currentUser={currentUser} cycle={cycle} hideMetaStatus={hideMetaStatus} /></section><StoreComparisonChart indicator={chosen} hideMetaStatus={hideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={hideMetaStatus} /></section></>
+                  ? <><section className="panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} /><IndicatorDetailTable indicator={chosen} onStore={openStore} currentUser={currentUser} cycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section><StoreComparisonChart indicator={chosen} hideMetaStatus={chosenHideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section></>
                 : chosen.id === "medallia"
-                  ? <><section className="panel medallia-list-panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} multiCycle={hideMetaStatus} /><MedalliaTable indicator={chosen} hideMetaStatus={hideMetaStatus} /></section><StoreComparisonChart indicator={chosen} hideMetaStatus={hideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={hideMetaStatus} /></section></>
-                  : <><section className="panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} />{DETAILED_INDICATORS.has(chosen.id) ? <IndicatorDetailTable indicator={chosen} onStore={openStore} currentUser={currentUser} cycle={cycle} hideMetaStatus={hideMetaStatus} /> : <Ranking indicator={chosen} onStore={openStore} showMedalliaDetails={Boolean(cycle)} hideMetaStatus={hideMetaStatus} showPlacement />}</section><StoreComparisonChart indicator={chosen} hideMetaStatus={hideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={hideMetaStatus} /></section></>}
-             {chosen.id === "medallia" && !hideMetaStatus && !cycle && <section className="panel"><h2>Principais reclamações</h2><div className="complaints">{chosen.records.filter((item) => item.complaints).slice(-12).map((item, index) => <button key={index} onClick={() => openStore(item.store)}><strong>{item.store} <small>{item.storeCode}</small></strong><span>{item.complaints}</span></button>)}</div></section>}
-            {chosen.id.endsWith("cancelados") && <section className="panel"><h2>Saldo Total por loja</h2><p className="muted">{hideMetaStatus ? "Percentual direto da planilha no período selecionado." : "Percentual direto da planilha — abaixo de 2% é melhor."}</p><div className="chart"><ResponsiveContainer width="100%" height={360}><BarChart data={chosen.ranking.slice().reverse().map((item) => ({ ...item, valuePct: (item.value || 0) * 100 }))} layout="vertical"><CartesianGrid horizontal={false} stroke="#e7e9ed" /><XAxis type="number" unit="%" domain={[0, 100]} /><YAxis dataKey="store" type="category" width={110} tick={{ fontSize: 11 }} /><Tooltip formatter={(value) => [`${Number(value).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`, "Saldo Total"]} />{!hideMetaStatus && <ReferenceLine x={2} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Meta 2%", position: "insideTopRight", fill: "#b45309", fontSize: 11 }} />}<Bar dataKey="valuePct" fill="#3157d5" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div></section>}
+                  ? <><section className="panel medallia-list-panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} multiCycle={chosenHideMetaStatus} /><MedalliaTable indicator={chosen} hideMetaStatus={chosenHideMetaStatus} /></section><StoreComparisonChart indicator={chosen} hideMetaStatus={chosenHideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section></>
+                  : <><section className="panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} />{DETAILED_INDICATORS.has(chosen.id) ? <IndicatorDetailTable indicator={chosen} onStore={openStore} currentUser={currentUser} cycle={cycle} hideMetaStatus={chosenHideMetaStatus} /> : <Ranking indicator={chosen} onStore={openStore} showMedalliaDetails={Boolean(cycle)} hideMetaStatus={chosenHideMetaStatus} showPlacement />}</section><StoreComparisonChart indicator={chosen} hideMetaStatus={chosenHideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section></>}
+             {chosen.id === "medallia" && !chosenHideMetaStatus && !cycle && <section className="panel"><h2>Principais reclamações</h2><div className="complaints">{chosen.records.filter((item) => item.complaints).slice(-12).map((item, index) => <button key={index} onClick={() => openStore(item.store)}><strong>{item.store} <small>{item.storeCode}</small></strong><span>{item.complaints}</span></button>)}</div></section>}
+            {chosen.id.endsWith("cancelados") && <section className="panel"><h2>Saldo Total por loja</h2><p className="muted">{chosenHideMetaStatus ? "Percentual direto da planilha no período selecionado." : "Percentual direto da planilha — abaixo de 2% é melhor."}</p><div className="chart"><ResponsiveContainer width="100%" height={360}><BarChart data={chosen.ranking.slice().reverse().map((item) => ({ ...item, valuePct: (item.value || 0) * 100 }))} layout="vertical"><CartesianGrid horizontal={false} stroke="#e7e9ed" /><XAxis type="number" unit="%" domain={[0, 100]} /><YAxis dataKey="store" type="category" width={110} tick={{ fontSize: 11 }} /><Tooltip formatter={(value) => [`${Number(value).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`, "Saldo Total"]} />{!chosenHideMetaStatus && <ReferenceLine x={2} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Meta 2%", position: "insideTopRight", fill: "#b45309", fontSize: 11 }} />}<Bar dataKey="valuePct" fill="#3157d5" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div></section>}
           </>}
 
           {view === "store" && storeRow && <>
             <section className="page-head"><div><span className="eyebrow">Visão 360° da Loja</span><h1 className="store-title">{storeRow.store} <small>{storeRow.storeCode}</small></h1><p>Todos os indicadores disponíveis no período selecionado.</p></div><button className="back" onClick={() => setView("overview")}>Voltar à visão geral</button></section>
             <div className="kpi-grid">{(presentationData || workingData).filters.indicators.map((item) => {
               const result = storeRow.indicators[item.id]; const source = workingData.indicators[item.id];
-              return <button className="kpi-card" key={item.id} onClick={() => openIndicator(item.id)}><span className="kpi-label">{item.label}</span><strong><ResultValue result={result} id={item.id} /></strong><StorePlacement indicator={workingData.indicators[item.id]} store={storeRow.store} />{!hideMetaStatus && <><span className="kpi-meta">{isInformational(item.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(item.id, result?.target ?? null)}`}</span><Badge status={result?.status || "unknown"} informational={isInformational(item.id)} /></>}<ChevronRight className="kpi-arrow" size={17} />{source?.records.some((r) => r.store === storeRow.store && r.complaints) && <span className="has-note">Possui reclamações registradas</span>}</button>;
+              return <button className="kpi-card" key={item.id} onClick={() => openIndicator(item.id)}><span className="kpi-label">{item.label}</span><strong><ResultValue result={result} id={item.id} /></strong><StorePlacement indicator={workingData.indicators[item.id]} store={storeRow.store} />{!hideMetaForIndicator(workingData.indicators[item.id]) && <><span className="kpi-meta">{isInformational(item.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(item.id, result?.target ?? null)}`}</span><Badge status={result?.status || "unknown"} informational={isInformational(item.id)} /></>}<ChevronRight className="kpi-arrow" size={17} />{source?.records.some((r) => r.store === storeRow.store && r.complaints) && <span className="has-note">Possui reclamações registradas</span>}</button>;
             })}</div>
           </>}
 
-          {view === "stores" && <><section className="page-head"><div><span className="eyebrow">Lojas</span><h1>Visão 360° por loja</h1><p>Selecione uma unidade para detalhar sua operação.</p></div></section><div className="store-grid">{workingData.stores.map((item) => <button key={item.store} onClick={() => openStore(item.store)}><Store /><strong>{item.store}</strong><small className="store-code">{item.storeCode}</small><span>{hideMetaStatus ? `${Object.values(item.indicators).filter((result) => result.value != null).length} resultados no período` : `${Object.values(item.indicators).filter((result) => result.status === "bad").length} pontos de atenção`}</span><ChevronRight /></button>)}</div></>}
+          {view === "stores" && <><section className="page-head"><div><span className="eyebrow">Lojas</span><h1>Visão 360° por loja</h1><p>Selecione uma unidade para detalhar sua operação.</p></div></section><div className="store-grid">{workingData.stores.map((item) => <button key={item.store} onClick={() => openStore(item.store)}><Store /><strong>{item.store}</strong><small className="store-code">{item.storeCode}</small><span>{hideMetaStatus ? `${Object.values(item.indicators).filter((result) => result.value != null).length} resultados no período` : `${Object.entries(item.indicators).filter(([id, result]) => !isMaturityPending(id) && result.status === "bad").length} pontos de atenção`}</span><ChevronRight /></button>)}</div></>}
 
-          {view === "ranking" && <><section className="page-head"><div><span className="eyebrow">Benchmark interno</span><h1>Ranking de Lojas</h1><p>{hideMetaStatus ? "Resultados consolidados no período selecionado." : "Melhores e piores resultados por indicador."}</p></div></section><RankingAttentionList entries={attentionEntries} period={attentionPeriod} /><div className="indicator-panels">{filteredIndicators.map((item) => <article className="panel" key={item.id}><h2>{item.label}</h2><Ranking indicator={item} onStore={openStore} hideMetaStatus={hideMetaStatus} /></article>)}</div></>}
+          {view === "ranking" && <><section className="page-head"><div><span className="eyebrow">Benchmark interno</span><h1>Ranking de Lojas</h1><p>{hideMetaStatus ? "Resultados consolidados no período selecionado." : "Melhores e piores resultados por indicador."}</p></div></section><RankingAttentionList entries={attentionEntries} period={attentionPeriod} /><div className="indicator-panels">{filteredIndicators.map((item) => <article className="panel" key={item.id}><h2>{item.label}</h2><Ranking indicator={item} onStore={openStore} hideMetaStatus={hideMetaForIndicator(item)} /></article>)}</div></>}
 
           {view === "performance" && <OrdersView data={data} selectedStore={store} cycle={cycle} startDate={startDate} endDate={endDate} onImported={() => load(true)} />}
 
