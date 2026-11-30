@@ -125,6 +125,7 @@ button:focus-visible, select:focus-visible { outline: 3px solid #9eb0f0; outline
 .store-placement { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font-size: 10px; font-weight: 750; line-height: 1.25; white-space: normal; }
 .store-placement.best { color: #14724e; background: #e7f5ed; }
 .store-placement.worst { color: #b4232b; background: #fff0ef; }
+.store-placement.neutral { color: #475467; background: #eef2f6; }
 .matrix .store-placement { margin-top: 4px; max-width: 150px; }
 .rotation-store-metrics .store-placement { align-self: flex-start; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .8fr); gap: 16px; }
