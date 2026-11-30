@@ -7,7 +7,7 @@ import { applyReceivingRegisterToDashboard, listReceivingInvoices } from "../../
 import { applyRetiradaOverdueEvents, listRetiradaOverdueEvents, recordNewlyOverdueOrders } from "../../../server/retirada-overdue.mjs";
 import { loadBacklog } from "../../../server/backlog.mjs";
 import { applyArruamentoPortalToDashboard } from "../../../server/arruamento-indicator.mjs";
-import { listArruamentoPortalSnapshots } from "../../../server/db.mjs";
+import { listArruamentoPortalSnapshotsIncludingSources } from "../../../server/arruamento-portal-snapshots.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -89,7 +89,7 @@ export async function GET(request: Request) {
     }
     const sql = source === "database" ? getSql() : null;
     const withArruamento = sql
-      ? applyArruamentoPortalToDashboard(rawSnapshot, await listArruamentoPortalSnapshots(sql, access.user.stores, access.user.accountType === "admin"))
+      ? applyArruamentoPortalToDashboard(rawSnapshot, await listArruamentoPortalSnapshotsIncludingSources(sql, access.user.stores, access.user.accountType === "admin"))
       : rawSnapshot;
     const withReceiving = sql ? applyReceivingRegisterToDashboard(withArruamento, await listReceivingInvoices(sql)) : withArruamento;
     const overdueEvents = source === "file-fallback" ? [] : await listRetiradaOverdueEvents();
