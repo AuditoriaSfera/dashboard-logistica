@@ -6,6 +6,8 @@ import { databaseConfigured, getSql, loadDashboardFromDatabase } from "../../../
 import { applyReceivingRegisterToDashboard, listReceivingInvoices } from "../../../server/receiving.mjs";
 import { applyRetiradaOverdueEvents, listRetiradaOverdueEvents, recordNewlyOverdueOrders } from "../../../server/retirada-overdue.mjs";
 import { loadBacklog } from "../../../server/backlog.mjs";
+import { applyArruamentoPortalToDashboard } from "../../../server/arruamento-indicator.mjs";
+import { listArruamentoPortalSnapshots } from "../../../server/db.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,7 +87,11 @@ export async function GET(request: Request) {
       const backlog = await loadBacklog();
       await recordNewlyOverdueOrders(backlog);
     }
-    const withReceiving = source === "database" ? applyReceivingRegisterToDashboard(rawSnapshot, await listReceivingInvoices(getSql())) : rawSnapshot;
+    const sql = source === "database" ? getSql() : null;
+    const withArruamento = sql
+      ? applyArruamentoPortalToDashboard(rawSnapshot, await listArruamentoPortalSnapshots(sql, access.user.stores, access.user.accountType === "admin"))
+      : rawSnapshot;
+    const withReceiving = sql ? applyReceivingRegisterToDashboard(withArruamento, await listReceivingInvoices(sql)) : withArruamento;
     const overdueEvents = source === "file-fallback" ? [] : await listRetiradaOverdueEvents();
     const snapshot = applyRetiradaOverdueEvents(withReceiving, overdueEvents);
     return NextResponse.json(scopeForUser(snapshot, access.user), { headers: { "x-data-source": source, "cache-control": "no-store" } });
