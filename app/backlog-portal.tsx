@@ -7,7 +7,7 @@ declare global {
   interface Window {
     SferaBacklogMount?: (root: ShadowRoot, xlsx: unknown, storagePrefix: string) => PortalInstance;
     SferaBacklogView?: (name: string) => void;
-    SferaArruamentoMount?: (root: ShadowRoot, xlsx: unknown, canImport: () => boolean) => void;
+    SferaArruamentoMount?: (root: ShadowRoot, xlsx: unknown, canImport: () => boolean, isAdmin: boolean) => void;
     SferaSupervisorMessagesMount?: (root: ShadowRoot) => void;
   }
 }
@@ -30,7 +30,7 @@ function loadArruamentoScript() {
   if (window.SferaArruamentoMount) return Promise.resolve();
   if (!arruamentoScriptReady) arruamentoScriptReady = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/backlog/arruamento.js?v=6";
+    script.src = "/backlog/arruamento.js?v=7";
     script.onload = () => resolve();
     script.onerror = () => { script.remove(); arruamentoScriptReady = null; reject(new Error("Não foi possível carregar o módulo de Arruamento.")); };
     document.head.appendChild(script);
@@ -51,7 +51,7 @@ function loadSupervisorMessagesScript() {
   return supervisorMessagesScriptReady;
 }
 
-export function BacklogPortal({ userId, initialView = "orders", xlsx }: { userId: string; initialView?: string; xlsx: unknown }) {
+export function BacklogPortal({ userId, initialView = "orders", xlsx, isAdmin = false }: { userId: string; initialView?: string; xlsx: unknown; isAdmin?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const initialViewRef = useRef(initialView);
   initialViewRef.current = initialView;
@@ -81,7 +81,7 @@ export function BacklogPortal({ userId, initialView = "orders", xlsx }: { userId
         window.SferaSupervisorMessagesMount?.(root);
         if (!window.SferaBacklogMount) throw new Error("Portal indisponível. Recarregue a página.");
         instance = window.SferaBacklogMount(root, xlsx, `sfera-portal-${userId}-`);
-        window.SferaArruamentoMount?.(root, xlsx, () => (root.querySelector('[data-view="import"]') as HTMLElement | null)?.hidden === false);
+        window.SferaArruamentoMount?.(root, xlsx, () => (root.querySelector('[data-view="import"]') as HTMLElement | null)?.hidden === false, isAdmin);
         await instance.ready;
         // A navegação do Dashboard pode acontecer enquanto os scripts do Portal
         // ainda estão carregando. Reaplique a seção escolhida depois da montagem.
@@ -93,7 +93,7 @@ export function BacklogPortal({ userId, initialView = "orders", xlsx }: { userId
     };
     void load();
     return () => { cancelled = true; controller.abort(); instance?.dispose(); root.replaceChildren(); };
-  }, [userId]);
+  }, [userId, isAdmin]);
   return <section aria-label="Portal de Pedidos Sfera">
     {loading && <p className="muted" role="status">Carregando portal de pedidos…</p>}
     {error && <p className="error-text" role="alert">{error}</p>}

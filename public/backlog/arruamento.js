@@ -1,11 +1,11 @@
-window.SferaArruamentoMount = function (root) {
+window.SferaArruamentoMount = function (root, xlsx, canImport, isAdmin) {
   const main = root.querySelector('.portal-root > main');
   if (!main || root.querySelector('#arruamentoView')) return;
 
   const section = document.createElement('section');
   section.id = 'arruamentoView';
   section.hidden = true;
-  section.innerHTML = '<iframe title="Módulo de Arruamento Sfera" src="/backlog/arruamento-site/index.html?dashboard=1&refresh=3" loading="lazy" referrerpolicy="same-origin"></iframe>';
+  section.innerHTML = `<iframe title="Módulo de Arruamento Sfera" src="/backlog/arruamento-site/index.html?dashboard=1&refresh=3&canImport=${isAdmin ? "1" : "0"}&module=direct-import-1" loading="lazy" referrerpolicy="same-origin"></iframe>`;
   const footer = main.querySelector('footer');
   if (footer) main.insertBefore(section, footer); else main.appendChild(section);
 
