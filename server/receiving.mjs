@@ -118,6 +118,32 @@ export async function createReceivingInvoices(sql, { rows, user }) {
   return result;
 }
 
+export async function editReceivingInvoice(sql, { id, invoiceNumber, storeCode, store, receivedDate, volumes, entryDate, user }) {
+  await ensureSchema(sql);
+  const invoiceKey = normalizeInvoice(invoiceNumber);
+  let result = null;
+  await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(727021)`;
+    const [current] = await tx`select id from public.receiving_invoices where id = ${id} for update`;
+    if (!current) return;
+    const [duplicate] = await tx`select id from public.receiving_invoices where store_code = ${storeCode} and invoice_key = ${invoiceKey} and id <> ${id} limit 1`;
+    if (duplicate) throw new Error("DUPLICATE_INVOICE");
+
+    const entryResolution = entryDate ? resolveReceivingEntryDate(entryDate, receivedDate) : null;
+    if (entryResolution?.invalid || entryDate && !entryResolution?.date) throw new Error("INVALID_ENTRY_DATE");
+    const safeEntryDate = entryResolution?.date ?? null;
+    const [updated] = await tx`update public.receiving_invoices set
+      invoice_number = ${invoiceNumber}, invoice_key = ${invoiceKey}, store_code = ${storeCode}, store_name = ${store},
+      received_date = ${receivedDate}, volumes = ${volumes}, entry_date = ${safeEntryDate}::date,
+      entry_import_file = ${safeEntryDate ? "Edição manual" : null}, entry_imported_at = ${safeEntryDate ? new Date() : null},
+      entry_registered_by = ${safeEntryDate ? user.id : null}, entry_registered_by_name = ${safeEntryDate ? user.name : null},
+      entry_registered_by_type = ${safeEntryDate ? user.accountType : null}, updated_at = now()
+      where id = ${id} returning *`;
+    result = invoiceFromRow(updated);
+  });
+  return result;
+}
+
 export async function updateReceivingEntries(sql, { rows, fileName, storeCodes, user }) {
   await ensureSchema(sql);
   const result = { updated: 0, unchanged: 0, correctedDates: 0, invalidDates: [], unmatched: [] };

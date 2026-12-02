@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { authorize } from "../../../server/auth.mjs";
-import { databaseConfigured, getSql } from "../../../server/db.mjs";
+import { databaseConfigured, getSql, logAuditEvent } from "../../../server/db.mjs";
 import { storeDirectory } from "../../../server/backlog.mjs";
-import { createReceivingInvoices, listReceivingInvoices, normalizeInvoice, updateReceivingEntries } from "../../../server/receiving.mjs";
+import { createReceivingInvoices, editReceivingInvoice, listReceivingInvoices, normalizeInvoice, updateReceivingEntries } from "../../../server/receiving.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,6 +71,27 @@ export async function POST(request: Request) {
   try {
     const sql = getSql();
     const { directory, storeCodes } = await contextFor(access.user);
+    if (body?.action === "edit") {
+      if (access.user.accountType !== "admin") return json({ error: "Somente administradores podem editar notas fiscais." }, 403);
+      const id = String(body.id ?? "").trim();
+      const invoiceNumber = String(body.invoiceNumber ?? "").trim();
+      const storeCode = String(body.storeCode ?? "").trim();
+      const store = directory[storeCode];
+      const receivedDate = String(body.receivedDate ?? "");
+      const entryDate = String(body.entryDate ?? "").trim();
+      const volumes = Number(body.volumes);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+        || !store || !storeCodes.includes(storeCode) || !invoiceNumber || invoiceNumber.length > 50 || !normalizeInvoice(invoiceNumber)
+        || !validDate(receivedDate) || entryDate && !validDate(entryDate)
+        || !Number.isInteger(volumes) || volumes < 0 || volumes > 1000000) {
+        return json({ error: "Confira o número da NF, loja, datas e quantidade de volumes." }, 400);
+      }
+      const invoice = await editReceivingInvoice(sql, { id, invoiceNumber, storeCode, store, receivedDate, volumes, entryDate, user: access.user }) as { entryDate: string | null } | null;
+      if (!invoice) return json({ error: "A nota fiscal não foi encontrada." }, 404);
+      await logAuditEvent(sql, { actor: access.user, action: "receiving-invoice-edit", entityType: "receiving-invoice", entityId: id, request, metadata: { invoiceNumber, storeCode, receivedDate, entryDate: invoice.entryDate, volumes } });
+      const invoices = await listReceivingInvoices(sql);
+      return json({ ok: true, invoice, invoices });
+    }
     if (body?.action === "register") {
       const storeCode = String(body.storeCode ?? "").trim();
       const store = directory[storeCode];
@@ -106,6 +127,8 @@ export async function POST(request: Request) {
     return json({ error: "Ação de recebimento não reconhecida." }, 400);
   } catch (error) {
     console.error("[recebimento] Falha ao salvar NFs:", error instanceof Error ? error.message : "erro desconhecido");
+    if (error instanceof Error && error.message === "DUPLICATE_INVOICE") return json({ error: "Já existe outra nota com esse número cadastrada para a loja selecionada." }, 409);
+    if (error instanceof Error && error.message === "INVALID_ENTRY_DATE") return json({ error: "A data de entrada não pode ser anterior à data de recebimento." }, 400);
     return json({ error: "Não foi possível salvar as informações de recebimento." }, 503);
   }
 }

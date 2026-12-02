@@ -1471,7 +1471,7 @@ export default function Home() {
 
         <div className="content">
           {view === "backlog" && <BacklogPortal userId={currentUser.id} initialView={portalSection} xlsx={XLSX} isAdmin={currentUser.accountType === "admin"} />}
-          {view === "receiving" && <ReceivingView onUpdated={() => void load(false)} />}
+          {view === "receiving" && <ReceivingView onUpdated={() => void load(false)} isAdmin={currentUser.accountType === "admin"} />}
           {view === "next-steps" && <NextStepsView
             userId={currentUser.id}
             userName={currentUser.name}
