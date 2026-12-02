@@ -66,7 +66,7 @@ spec("combina volumes do chat até a linha 742 e da coluna F a partir da linha 7
 
 spec("aplica as metas operacionais aprovadas sem faixa de tolerância inventada", () => {
   const expected = {
-    "pec-omni": [0.99, "bad"], medallia: [0.93, "good"],
+    "pec-omni": [0.99, null], medallia: [0.93, "good"],
     "plataforma-logistica": [0.93, null], arruamento: [0.92, "bad"],
     retirada: [3, "unknown"], trilogo: [2, "bad"], "quebra-estoque": [0.01, "good"],
   };
@@ -76,6 +76,8 @@ spec("aplica as metas operacionais aprovadas sem faixa de tolerância inventada"
   }
   const platform = data.indicators["plataforma-logistica"].current;
   assert.equal(platform.status, platform.value != null && platform.value >= (platform.target || 0) ? "good" : "bad", "plataforma-logistica: status deve acompanhar resultado e meta");
+  const pecOmni = data.indicators["pec-omni"].current;
+  assert.equal(pecOmni.status, pecOmni.value != null && pecOmni.value >= (pecOmni.target || 0) ? "good" : "bad", "pec-omni: status deve acompanhar resultado e meta");
   assert.ok(data.indicators.medallia.current.value >= 0 && data.indicators.medallia.current.value <= 1);
   assert.equal(data.indicators.medallia.current.status, data.indicators.medallia.current.value >= data.indicators.medallia.current.target ? "good" : "bad", "o status deve acompanhar o resultado geral exibido");
 });

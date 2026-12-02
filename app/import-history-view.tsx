@@ -15,13 +15,17 @@ export type ImportHistoryEntry = {
 const integer = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const COUNT_INDICATORS = new Set(["retirada", "trilogo"]);
-const INDICATOR_ORDER = ["pec-omni", "medallia", "plataforma-logistica", "recebimento", "arruamento", "retirada", "trilogo", "quebra-estoque", "saldo-pedidos", "retirada-cancelados", "entrega-cancelados"];
+const EXCLUSIVE_INDICATORS = new Set(["saldo-pedidos", "retirada-cancelados", "entrega-cancelados"]);
+const INDICATOR_ORDER = ["pec-omni", "medallia", "plataforma-logistica", "recebimento", "arruamento", "retirada", "trilogo", "quebra-estoque"];
 const INDICATOR_LABELS: Record<string, string> = {
   "pec-omni": "PEC / OMNI", medallia: "Medallia", "plataforma-logistica": "Plataforma Logística",
   recebimento: "Recebimento", arruamento: "Arruamento", retirada: "Retirada", trilogo: "Chamados Sfera",
-  "quebra-estoque": "Quebra de Estoque", "saldo-pedidos": "Saldo de Pedidos",
-  "retirada-cancelados": "Retirada Cancelados", "entrega-cancelados": "Entrega Cancelados",
+  "quebra-estoque": "Quebra de Estoque",
 };
+
+function visibleIndicatorCount(indicators?: Record<string, HistoryMetric>) {
+  return Object.keys(indicators || {}).filter((id) => !EXCLUSIVE_INDICATORS.has(id)).length;
+}
 
 function day(value: string) {
   const date = new Date(value);
@@ -88,7 +92,7 @@ export function ImportHistoryView({ imports, loading, error, warning, onReload }
   const indicatorIds = useMemo(() => {
     const ids = new Set<string>();
     for (const event of [selectedCurrent, selectedReference]) {
-      for (const id of Object.keys(event?.snapshot?.indicators || {})) ids.add(id);
+      for (const id of Object.keys(event?.snapshot?.indicators || {})) if (!EXCLUSIVE_INDICATORS.has(id)) ids.add(id);
     }
     return [...ids].sort((a, b) => {
       const ai = INDICATOR_ORDER.indexOf(a); const bi = INDICATOR_ORDER.indexOf(b);
@@ -158,6 +162,6 @@ export function ImportHistoryView({ imports, loading, error, warning, onReload }
       })}</div>}
     </section>
 
-    <section className="panel history-imports-panel"><div className="section-title"><div><h2>Importações de indicadores</h2><p>Mostra o histórico da planilha de indicadores. Lotes antigos sem resultados salvos não recebem variação reconstruída.</p></div><span className="table-hint">{integer.format(visible.length)} registros</span></div>{loading ? <div className="history-empty"><RefreshCw className="spin" /><span>Carregando histórico…</span></div> : !visible.length ? <div className="history-empty"><Database /><span>Nenhuma importação encontrada nesse período.</span></div> : <div className="table-wrap"><table className="history-table"><thead><tr><th>Data e hora</th><th>Arquivo</th><th>Resultados</th><th>Registro</th></tr></thead><tbody>{visible.map((item) => <tr key={item.id} className={item.isBaseline ? "baseline-row" : ""}><td>{dateTime.format(new Date(item.importedAt))}{item.isBaseline && <small>Marco inicial</small>}</td><td><strong>{item.fileName}</strong>{item.importedBy && <small>{item.importedBy}</small>}</td><td>{item.snapshot ? `${Object.keys(item.snapshot.indicators || {}).length} indicadores · ${item.snapshot.stores?.length || 0} lojas` : "Resultados não guardados"}</td><td>{item.note || (item.isBaseline ? "Base para comparação" : "Importação registrada")}</td></tr>)}</tbody></table></div>}{noSnapshotCount > 0 && <p className="history-legacy-note">{noSnapshotCount} importação(ões) antiga(s) têm apenas o registro do lote; seus resultados detalhados não foram guardados naquela época.</p>}</section>
+    <section className="panel history-imports-panel"><div className="section-title"><div><h2>Importações de indicadores</h2><p>Mostra o histórico da planilha de indicadores. Lotes antigos sem resultados salvos não recebem variação reconstruída.</p></div><span className="table-hint">{integer.format(visible.length)} registros</span></div>{loading ? <div className="history-empty"><RefreshCw className="spin" /><span>Carregando histórico…</span></div> : !visible.length ? <div className="history-empty"><Database /><span>Nenhuma importação encontrada nesse período.</span></div> : <div className="table-wrap"><table className="history-table"><thead><tr><th>Data e hora</th><th>Arquivo</th><th>Resultados</th><th>Registro</th></tr></thead><tbody>{visible.map((item) => <tr key={item.id} className={item.isBaseline ? "baseline-row" : ""}><td>{dateTime.format(new Date(item.importedAt))}{item.isBaseline && <small>Marco inicial</small>}</td><td><strong>{item.fileName}</strong>{item.importedBy && <small>{item.importedBy}</small>}</td><td>{item.snapshot ? `${visibleIndicatorCount(item.snapshot.indicators)} indicadores · ${item.snapshot.stores?.length || 0} lojas` : "Resultados não guardados"}</td><td>{item.note || (item.isBaseline ? "Base para comparação" : "Importação registrada")}</td></tr>)}</tbody></table></div>}{noSnapshotCount > 0 && <p className="history-legacy-note">{noSnapshotCount} importação(ões) antiga(s) têm apenas o registro do lote; seus resultados detalhados não foram guardados naquela época.</p>}</section>
   </>;
 }
