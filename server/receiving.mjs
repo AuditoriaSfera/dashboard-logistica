@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureSchema } from "./db.mjs";
+import { resolveReceivingEntryDate } from "../shared/receiving-dates.mjs";
 
 export const RECEIVING_CUTOVER_DATE = "2026-11-26";
 const TEXT_ARRAY = 1009;
@@ -50,14 +51,16 @@ export function cycleForReceivingDate(date) {
 
 const invoiceFromRow = (row) => {
   const receivedDate = dateOnly(row.received_date);
-  const entryDate = row.entry_date ? dateOnly(row.entry_date) : null;
+  const rawEntryDate = row.entry_date ? dateOnly(row.entry_date) : null;
+  const resolvedEntry = rawEntryDate ? resolveReceivingEntryDate(rawEntryDate, receivedDate) : null;
+  const entryDate = resolvedEntry?.date ?? null;
   const elapsedDays = entryDate
     ? receivingElapsedDays(receivedDate, entryDate, row.store_code)
     : receivingElapsedDays(receivedDate, saoPauloToday(), row.store_code);
   return {
     id: row.id, invoiceNumber: row.invoice_number, invoiceKey: row.invoice_key, storeCode: row.store_code,
     store: row.store_name, receivedDate, volumes: Number(row.volumes),
-    entryDate, entryImportFile: row.entry_import_file || null,
+    entryDate, entryDateInvalid: Boolean(resolvedEntry?.invalid), entryImportFile: row.entry_import_file || null,
     entryImportedAt: row.entry_imported_at || null, entryRegisteredBy: row.entry_registered_by_name || null,
     entryRegisteredByType: row.entry_registered_by_type || null, createdBy: row.created_by_name,
     createdAt: row.created_at, updatedAt: row.updated_at,
@@ -78,7 +81,22 @@ export async function listReceivingInvoices(sql, storeCodes = null) {
     : storeCodes.length
       ? await sql`select * from public.receiving_invoices where store_code = any(${sql.array(storeCodes, TEXT_ARRAY)}) order by received_date desc, store_name, invoice_number`
       : [];
-  return rows.map(invoiceFromRow);
+  const invoices = [];
+  for (const row of rows) {
+    if (row.entry_date) {
+      const receivedDate = dateOnly(row.received_date);
+      const currentEntryDate = dateOnly(row.entry_date);
+      const resolution = resolveReceivingEntryDate(currentEntryDate, receivedDate);
+      if (resolution.corrected && resolution.date) {
+        const [corrected] = await sql`update public.receiving_invoices
+          set entry_date = ${resolution.date}::date, updated_at = now()
+          where id = ${row.id} and entry_date = ${currentEntryDate}::date returning *`;
+        if (corrected) Object.assign(row, corrected);
+      }
+    }
+    invoices.push(invoiceFromRow(row));
+  }
+  return invoices;
 }
 
 export async function createReceivingInvoices(sql, { rows, user }) {
@@ -102,14 +120,27 @@ export async function createReceivingInvoices(sql, { rows, user }) {
 
 export async function updateReceivingEntries(sql, { rows, fileName, storeCodes, user }) {
   await ensureSchema(sql);
-  const result = { updated: 0, unchanged: 0, unmatched: [] };
+  const result = { updated: 0, unchanged: 0, correctedDates: 0, invalidDates: [], unmatched: [] };
   await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(727021)`;
     for (const row of rows) {
       const invoiceKey = normalizeInvoice(row.invoiceNumber);
       if (!storeCodes.includes(row.storeCode)) continue;
-      const updated = await tx`update public.receiving_invoices set entry_date = ${row.entryDate}, entry_import_file = ${fileName}, entry_imported_at = now(), entry_registered_by = ${user.id}, entry_registered_by_name = ${user.name}, entry_registered_by_type = ${user.accountType}, updated_at = now()
-        where store_code = ${row.storeCode} and invoice_key = ${invoiceKey} and (entry_date is distinct from ${row.entryDate}::date or entry_import_file is distinct from ${fileName} or entry_registered_by is null) returning id`;
+      const [invoice] = await tx`select id, received_date from public.receiving_invoices where store_code = ${row.storeCode} and invoice_key = ${invoiceKey} limit 1`;
+      if (!invoice) {
+        result.unmatched.push(row.invoiceNumber);
+        continue;
+      }
+      const receivedDate = dateOnly(invoice.received_date);
+      const resolution = resolveReceivingEntryDate(dateOnly(row.entryDate), receivedDate);
+      if (resolution.invalid || !resolution.date) {
+        result.invalidDates.push(row.invoiceNumber);
+        continue;
+      }
+      if (resolution.corrected) result.correctedDates += 1;
+      const entryDate = resolution.date;
+      const updated = await tx`update public.receiving_invoices set entry_date = ${entryDate}, entry_import_file = ${fileName}, entry_imported_at = now(), entry_registered_by = ${user.id}, entry_registered_by_name = ${user.name}, entry_registered_by_type = ${user.accountType}, updated_at = now()
+        where store_code = ${row.storeCode} and invoice_key = ${invoiceKey} and (entry_date is distinct from ${entryDate}::date or entry_import_file is distinct from ${fileName} or entry_registered_by is null) returning id`;
       if (updated.length) result.updated += updated.length;
       else {
         const [existing] = await tx`select id from public.receiving_invoices where store_code = ${row.storeCode} and invoice_key = ${invoiceKey} limit 1`;
@@ -128,7 +159,7 @@ export function applyReceivingRegisterToDashboard(snapshot, invoices) {
     const date = String(row.date || row.periodEnd || row.periodStart || "").slice(0, 10);
     return !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < RECEIVING_CUTOVER_DATE;
   });
-  const counted = invoices.filter((invoice) => invoice.receivedDate >= RECEIVING_CUTOVER_DATE && (invoice.entryDate || invoice.lateDays > 0)).map((invoice) => {
+  const counted = invoices.filter((invoice) => !invoice.entryDateInvalid && invoice.receivedDate >= RECEIVING_CUTOVER_DATE && (invoice.entryDate || invoice.lateDays > 0)).map((invoice) => {
     const assessedDate = invoice.entryDate || saoPauloToday();
     const elapsed = receivingElapsedDays(invoice.receivedDate, assessedDate, invoice.storeCode);
     const within = Boolean(invoice.entryDate) && elapsed <= 2;
