@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, BarChart3, Building2, ChevronRight, CircleGauge, ClipboardList, Database,
-  Download, FileSpreadsheet, History, LayoutDashboard, Menu, RefreshCw, Settings, Store, Trophy, Upload, UserCircle, Users, X,
+  Download, FileSpreadsheet, History, LayoutDashboard, ListChecks, Menu, RefreshCw, Settings, Store, Trophy, Upload, UserCircle, Users, X,
 } from "lucide-react";
 import {
   Bar, BarChart, CartesianGrid, Line, LineChart,
@@ -16,6 +16,7 @@ import { AuthScreen, PasswordChangeScreen, CadastroView } from "./access-compone
 import { ImportHistoryView, type ImportHistoryEntry } from "./import-history-view";
 import { BacklogPortal } from "./backlog-portal";
 import { ReceivingView } from "./receiving-view";
+import { NextStepsView } from "./next-steps-view";
 
 // O serviço auxiliar só existe no ambiente local. Fora do computador de
 // desenvolvimento, as atualizações devem usar as rotas same-origin do app.
@@ -187,7 +188,7 @@ const auditEntityLabel: Record<string, string> = {
 const auditViewLabel = (view: string, indicatorId: string, indicators: Array<{ id: string; label: string }>) => {
   if (view === "indicator") return indicators.find((item) => item.id === indicatorId)?.label || "Indicador";
   if (view === "store") return "Visão 360° por loja";
-  return ({ overview: "Visão Geral", stores: "360° Por Loja", ranking: "Ranking", performance: "Pedidos", recurrence: "Recorrência", quality: "Qualidade dos dados", cadastro: "Usuários", profile: "Meu perfil", settings: "Configurações", audit: "Auditoria", history: "Histórico" } as Record<string, string>)[view] || view;
+  return ({ overview: "Visão Geral", "next-steps": "Próximos passos", stores: "360° Por Loja", ranking: "Ranking", performance: "Pedidos", recurrence: "Recorrência", quality: "Qualidade dos dados", cadastro: "Usuários", profile: "Meu perfil", settings: "Configurações", audit: "Auditoria", history: "Histórico" } as Record<string, string>)[view] || view;
 };
 function auditDetails(event: AuditEvent) {
   const metadata = event.metadata || {};
@@ -1393,6 +1394,7 @@ export default function Home() {
   } : null, [workingData, indicatorFilter]);
 
   const openIndicator = (id: string) => { setActiveIndicator(id); setView("indicator"); setMenuOpen(false); };
+  const openNextStepIndicator = (id: string, storeName: string) => { setStore([storeName]); setActiveIndicator(id); setView("indicator"); setMenuOpen(false); };
   const openStore = (name: string) => { setActiveStore(name); setView("store"); setMenuOpen(false); };
   const chosen = workingData?.indicators[activeIndicator] || filteredIndicators[0];
   const storeRow = workingData?.stores.find((item) => item.store === activeStore);
@@ -1416,7 +1418,7 @@ export default function Home() {
   const rotationEntry = rotationEntries[rotationPosition];
   const evolutionIndicator = filteredIndicators.find((item) => item.trend.length > 1) || chosen;
     const nav = [
-    ["overview", "Visão Geral", LayoutDashboard], ["backlog", "Portal de Pedidos", FileSpreadsheet], ["receiving", "Recebimento", ClipboardList], ["stores", "360° Por Loja", Store],
+    ["overview", "Visão Geral", LayoutDashboard], ["next-steps", "Próximos passos", ListChecks], ["backlog", "Portal de Pedidos", FileSpreadsheet], ["receiving", "Recebimento", ClipboardList], ["stores", "360° Por Loja", Store],
     ["ranking", "Ranking", Trophy], ["performance", "Pedidos", CircleGauge], ["recurrence", "Recorrência", Users],
     ["quality", "Qualidade dos dados", Database], ["cadastro", "Usuários", Users], ["profile", "Meu perfil", UserCircle], ["settings", "Configurações", Settings], ["audit", "Auditoria", ClipboardList], ["history", "Histórico", History],
   ] as const;
@@ -1470,6 +1472,16 @@ export default function Home() {
         <div className="content">
           {view === "backlog" && <BacklogPortal userId={currentUser.id} initialView={portalSection} xlsx={XLSX} isAdmin={currentUser.accountType === "admin"} />}
           {view === "receiving" && <ReceivingView onUpdated={() => void load(false)} />}
+          {view === "next-steps" && <NextStepsView
+            userId={currentUser.id}
+            userName={currentUser.name}
+            stores={workingData.stores}
+            indicators={filteredIndicators}
+            period={attentionPeriod}
+            metaHidden={hideMetaStatus}
+            pendingIndicators={filteredIndicators.filter((item) => isMaturityPending(item.id)).map((item) => item.id)}
+            onOpenIndicator={openNextStepIndicator}
+          />}
           {authError && <p className="auth-message access-error" role="alert">{authError}</p>}
           {view === "overview" && <>
             <section className="page-head"><div><span className="eyebrow">Visão executiva</span><h1>Visão Geral da Operação</h1><p>{hideMetaStatus ? "Resultados consolidados das lojas no período selecionado." : "O que está saudável, onde agir e quais lojas exigem atenção."}</p></div><span className="data-chip">{filteredIndicators.reduce((sum, item) => sum + item.records.length, 0).toLocaleString("pt-BR")} registros no recorte</span></section>

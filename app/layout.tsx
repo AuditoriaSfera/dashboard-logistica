@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./next-steps.css";
 
 export const metadata: Metadata = {
   title: "Dashboard de Operações",
