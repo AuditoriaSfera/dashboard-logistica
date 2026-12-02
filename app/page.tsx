@@ -160,7 +160,8 @@ const trendUnit = (id: string) => COUNT_INDICATORS.has(id) ? "quantidade do tota
 const trendTitle = (indicator: Pick<Indicator, "id" | "label">) => `Evolução ${indicator.label} p/${trendUnit(indicator.id)}`;
 const formatValue = (value: number | null, id?: string) => value == null ? "—" : id && COUNT_INDICATORS.has(id) ? integer.format(value) : percent.format(value);
 const formatResult = (result: Result | null | undefined, id?: string) => {
-  if (!result) return "—";
+  if (!result) return id && ZERO_WHEN_ABSENT.has(id) ? formatValue(0, id) : "Sem Resultado";
+  if (!resultHasData(result)) return id && ZERO_WHEN_ABSENT.has(id) ? formatValue(result.value ?? 0, id) : "Sem Resultado";
   if (id === "recebimento" && result.totalCount != null) return `${integer.format(result.totalCount)} NFs / ${integer.format(result.lateCount ?? 0)} atrasadas`;
   return formatValue(result.value, id);
 };
@@ -226,8 +227,8 @@ const platformPeriodLabel = (indicator: Indicator, selectedCycle: string) => {
   return start && end ? `${start} a ${end}` : null;
 };
 function ResultValue({ result, id }: { result: Result | null | undefined; id: string }) {
-  if (id === "recebimento" && result?.totalCount != null) return <span className="receiving-value"><span>{formatValue(result.value, id)}</span><small>{integer.format(result.totalCount)} NFs / {integer.format(result.lateCount ?? 0)} atrasadas</small></span>;
-  return <>{formatValue(result?.value ?? null, id)}</>;
+  if (id === "recebimento" && resultHasData(result) && result?.totalCount != null) return <span className="receiving-value"><span>{formatValue(result.value, id)}</span><small>{integer.format(result.totalCount)} NFs / {integer.format(result.lateCount ?? 0)} atrasadas</small></span>;
+  return <>{formatResult(result, id)}</>;
 }
 const formatTarget = (id: string, value: number | null) => isWithdrawal(id) ? "3 Pedidos" : id === "trilogo" ? `${integer.format(value ?? 2)} Chamados` : formatValue(value, id);
 const normalizeText = (value: unknown) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -244,12 +245,12 @@ function exportIndicatorExcel(indicator: Indicator, filters: { cycle: string; st
   const allowedStores = new Set(ranking.map((row) => row.store));
   const records = indicator.records.filter((row) => allowedStores.has(row.store));
   const summaryRows = ranking.map((row) => ({
-    Indicador: indicator.label, Loja: row.store, Código: row.storeCode || "", Resultado: row.value, Meta: row.target,
-    Status: STATUS[row.status]?.label || row.status, Registros: row.count,
+    Indicador: indicator.label, Loja: row.store, Código: row.storeCode || "", Resultado: resultHasData(row) ? row.value : ZERO_WHEN_ABSENT.has(indicator.id) ? 0 : "Sem Resultado", Meta: row.target,
+    Status: resultHasData(row) ? STATUS[row.status]?.label || row.status : ZERO_WHEN_ABSENT.has(indicator.id) ? STATUS[row.status]?.label || row.status : "Sem Resultado", Registros: row.count,
   }));
   const recordRows = records.map((row) => ({
     Indicador: indicator.label, Loja: row.store, Código: row.storeCode || "", Ciclo: row.cycle ?? "", Data: row.date || "",
-    "Período inicial": row.periodStart || "", "Período final": row.periodEnd || "", Resultado: row.value, Meta: row.target,
+    "Período inicial": row.periodStart || "", "Período final": row.periodEnd || "", Resultado: row.value == null ? "Sem Resultado" : row.value, Meta: row.target,
     Volume: row.volume, Numerador: row.numerator, Denominador: row.denominator, "Status na fonte": row.statusSource || "", Observações: row.notes || "",
   }));
   const filterRows = [
@@ -302,7 +303,7 @@ const aggregateRows = (rows: RecordItem[], indicator: Pick<Indicator, "id" | "di
   const statuses = valid.map((row) => row.statusSource).filter(Boolean).join(" | ");
   const lateCount = indicator.id === "recebimento" ? valid.filter((row) => row.value === 0).length : undefined;
   const totalCount = indicator.id === "recebimento" ? valid.length : undefined;
-  return { value, target, count: valid.length, hasData: valid.length > 0, lateCount, totalCount, status: statusFor(value, target, indicator.direction, statuses) };
+  return { value, target, count: valid.length, hasData: valid.length > 0 || ZERO_WHEN_ABSENT.has(indicator.id), lateCount, totalCount, status: statusFor(value, target, indicator.direction, statuses) };
 };
 const sourceGeneralValue = (
   indicator: Pick<Indicator, "id" | "direction" | "configuredTarget" | "generalByCycle">,
@@ -408,7 +409,7 @@ const recomputeIndicator = (
   // selecionada(s), o dashboard precisa calcular apenas o recorte filtrado.
   const sourceValue = store.length ? null : sourceGeneralValue(indicator, latestRows);
   const exactCycleValue = !store.length && cycle ? indicator.generalByCycle?.[cycle] ?? null : null;
-  const hasData = aggregate.count > 0 || sourceValue != null || exactCycleValue != null;
+  const hasData = aggregate.count > 0 || ZERO_WHEN_ABSENT.has(indicator.id) || sourceValue != null || exactCycleValue != null;
   // Um filtro de ciclo precisa usar somente o ciclo escolhido. Se ele não
   // tiver dados, nunca reaproveitamos o resultado geral de um ciclo anterior.
   const generalValue = !hasData || store.length
@@ -424,12 +425,12 @@ const recomputeIndicator = (
   const selectedWithdrawal = store.length === 1 ? ranking.find((row) => row.store === store[0]) : null;
   const current = isWithdrawal(indicator.id)
     ? store.length === 1
-      ? selectedWithdrawal?.count
+      ? selectedWithdrawal?.hasData
         ? { ...selectedWithdrawal, hasData: true }
-        : { ...aggregate, value: 0, status: "unknown" as StatusKey, hasData: false }
+        : { ...aggregate, value: ZERO_WHEN_ABSENT.has(indicator.id) ? 0 : null, status: ZERO_WHEN_ABSENT.has(indicator.id) ? statusFor(0, aggregate.target, indicator.direction) : "unknown" as StatusKey, hasData: ZERO_WHEN_ABSENT.has(indicator.id) }
       : hasData
         ? { ...aggregate, value: null, status: "unknown" as StatusKey, hasData: true }
-        : { ...aggregate, value: 0, status: "unknown" as StatusKey, hasData: false }
+        : { ...aggregate, value: null, status: "unknown" as StatusKey, hasData: false }
     : generalAggregate;
   return { ...indicator, latestKey, records, current, trend, ranking, placementRanking };
 };
@@ -557,12 +558,11 @@ function KpiCard({ indicator, onOpen, storeSelected = false, storeName, hideMeta
   return (
     <button className="kpi-card" onClick={onOpen}>
       <span className="kpi-label">{indicator.label}</span>
-      <strong>{!hasData ? formatValue(indicator.current.value ?? 0, indicator.id) : hideMetaStatus ? formatResult(indicator.current, indicator.id) : statusOnly ? storeSelected ? STATUS[indicator.current.status].label : "\u00a0" : formatResult(indicator.current, indicator.id)}</strong>
+      <strong>{!hasData ? formatResult(indicator.current, indicator.id) : hideMetaStatus ? formatResult(indicator.current, indicator.id) : statusOnly ? storeSelected ? STATUS[indicator.current.status].label : "\u00a0" : formatResult(indicator.current, indicator.id)}</strong>
       {maturityEnd && <span className="kpi-delta">Apuração até {formatDay(maturityEnd)}</span>}
-      {!hasData && <span className="kpi-delta">Sem informações neste período</span>}
+      {!hasData && <span className="kpi-delta">Sem Resultado neste período</span>}
       {storeName && <StorePlacement indicator={indicator} store={storeName} hideMetaStatus={hideMetaStatus} />}
       {!hideMetaStatus && hasData && <><span className="kpi-meta">{isInformational(indicator.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(indicator.id, indicator.current.target)}`}</span><span className="kpi-delta">{statusOnly ? "Resultado exibido por loja" : isInformational(indicator.id) ? "Indicador informativo" : deltaText(indicator.current.value, indicator.current.target, indicator.direction, indicator.id)}</span>{(!statusOnly || storeSelected) && <Badge status={indicator.current.status} informational={isInformational(indicator.id)} />}</>}
-      {!hideMetaStatus && !hasData && <Badge status="unknown" />}
       <ChevronRight className="kpi-arrow" size={17} />
     </button>
   );
@@ -689,7 +689,7 @@ function Ranking({ indicator, onStore, showMedalliaDetails = false, hideMetaStat
       {rows.map((row, index) => (
         <button key={row.store} onClick={() => onStore(row.store)}>
           <span className="rank">{index + 1}</span><span className="store-name">{row.store}<small>{row.storeCode || "Código não informado"}</small>{indicator.id === "medallia" && showMedalliaDetails && <><small className="ranking-detail">{integer.format(indicator.records.filter((item) => item.store === row.store).reduce((sum, item) => sum + Number(item.volume || 0), 0))} respostas</small>{indicator.records.filter((item) => item.store === row.store && item.complaints).map((item, complaintIndex) => <small className="ranking-complaint" key={complaintIndex}>{item.complaints}</small>)}</>}</span>
-          <strong><ResultValue result={row} id={indicator.id} /></strong>{showPlacement && <StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} />}{!hideMetaStatus && <Badge status={row.status} informational={isInformational(indicator.id)} />}
+          <strong><ResultValue result={row} id={indicator.id} /></strong>{showPlacement && resultHasData(row) && <StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} />}{!hideMetaStatus && resultHasData(row) && <Badge status={row.status} informational={isInformational(indicator.id)} />}
         </button>
       ))}
       {!rows.length && <p className="muted">Nenhuma loja disponível neste recorte.</p>}
@@ -811,7 +811,7 @@ function IndicatorDetailTable({ indicator, onStore, currentUser, cycle, hideMeta
         : indicator.id === "trilogo"
           ? ["Loja / código", "Chamados", "Resultado", ...(!hideMetaStatus ? ["Situação"] : [])]
           : ["Loja / código", "Registros", "Resultado", ...(!hideMetaStatus ? ["Situação"] : [])];
-  return <div className="indicator-detail-table-wrap"><table className="indicator-detail-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row) => { const item = detail(row); const receiving = indicator.id === "recebimento"; const withdrawal = indicator.id === "retirada"; const stockBreak = indicator.id === "quebra-estoque"; const arrangement = indicator.id === "arruamento"; return <tr key={row.store}><th><button onClick={() => onStore(row.store)}><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></button></th>{arrangement ? <><td><strong>{item.skuTotal}</strong></td><td><strong>{item.arranged}</strong></td><td><strong>{item.withoutArrangement}</strong></td></> : <td><strong>{item.primary}</strong>{item.secondary && <small>{item.secondary}</small>}</td>}{receiving && <td><strong>{item.volumes}</strong><small>{item.weeklyVolumes ? `Média ${item.weeklyVolumes}` : ""}</small></td>}{receiving && <td><strong>{item.late}</strong></td>}{stockBreak && <td><strong>{item.sold}</strong></td>}<td><strong>{withdrawal ? integer.format(row.value ?? 0) : formatValue(row.value, indicator.id)}</strong><StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} />{!hideMetaStatus && <small>{row.target == null ? "Sem meta" : `Meta: ${formatTarget(indicator.id, row.target)}`}</small>}</td>{!hideMetaStatus && <td><Badge status={row.status} informational={isInformational(indicator.id)} /></td>}{arrangement && <td><ArruamentoWorkbookAction store={row.store} storeCode={row.storeCode} cycle={workbookCycle} currentUser={currentUser} /></td>}</tr>; })}</tbody></table>{!rows.length && <p className="muted">Nenhuma loja disponível neste recorte.</p>}</div>;
+  return <div className="indicator-detail-table-wrap"><table className="indicator-detail-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row) => { const item = detail(row); const receiving = indicator.id === "recebimento"; const stockBreak = indicator.id === "quebra-estoque"; const arrangement = indicator.id === "arruamento"; const hasResult = resultHasData(row); return <tr key={row.store}><th><button onClick={() => onStore(row.store)}><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></button></th>{arrangement ? <><td><strong>{item.skuTotal}</strong></td><td><strong>{item.arranged}</strong></td><td><strong>{item.withoutArrangement}</strong></td></> : <td><strong>{item.primary}</strong>{item.secondary && <small>{item.secondary}</small>}</td>}{receiving && <td><strong>{item.volumes}</strong><small>{item.weeklyVolumes ? `Média ${item.weeklyVolumes}` : ""}</small></td>}{receiving && <td><strong>{item.late}</strong></td>}{stockBreak && <td><strong>{item.sold}</strong></td>}<td><strong>{hasResult ? formatResult(row, indicator.id) : "Sem Resultado"}</strong>{hasResult && <StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} />}{!hideMetaStatus && hasResult && <small>{row.target == null ? "Sem meta" : `Meta: ${formatTarget(indicator.id, row.target)}`}</small>}</td>{!hideMetaStatus && hasResult && <td><Badge status={row.status} informational={isInformational(indicator.id)} /></td>}{arrangement && <td><ArruamentoWorkbookAction store={row.store} storeCode={row.storeCode} cycle={workbookCycle} currentUser={currentUser} /></td>}</tr>; })}</tbody></table>{!rows.length && <p className="muted">Nenhuma loja disponível neste recorte.</p>}</div>;
 }
 
 function indicatorScopeInfo(indicator: Indicator, cycle: string, startDate: string, endDate: string) {
@@ -889,7 +889,7 @@ function MedalliaTable({ indicator, hideMetaStatus = false }: { indicator: Indic
     const responses = records.reduce((sum, item) => sum + Number(item.volume || 0), 0);
     const complaints = records.filter((item) => item.complaints).map((item) => item.complaints).join(" • ");
     const complaintCount = records.reduce((sum, item) => sum + medalliaComplaintCount(item.complaints), 0);
-    return <tr key={row.store}><th><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></th><td>{integer.format(responses)}</td><td><div className="medallia-result-line"><strong>{formatValue(row.value, "medallia")}</strong>{!hideMetaStatus && <Badge status={row.status} />}<StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} /></div></td><td className={hideMetaStatus ? "medallia-complaint-count" : "medallia-table-complaint"}>{hideMetaStatus ? integer.format(complaintCount) : complaints || "—"}</td></tr>;
+    return <tr key={row.store}><th><span>{row.store}</span><small>{row.storeCode || "Código não informado"}</small></th><td>{integer.format(responses)}</td><td><div className="medallia-result-line"><strong>{formatResult(row, "medallia")}</strong>{resultHasData(row) && !hideMetaStatus && <Badge status={row.status} />}{resultHasData(row) && <StorePlacement indicator={indicator} store={row.store} hideMetaStatus={hideMetaStatus} />}</div></td><td className={hideMetaStatus ? "medallia-complaint-count" : "medallia-table-complaint"}>{hideMetaStatus ? integer.format(complaintCount) : complaints || "—"}</td></tr>;
   })}</tbody></table></div>;
 }
 
@@ -904,6 +904,7 @@ function Matrix({ data, onStore, hideMetaStatus = false, pendingIndicators = new
             <th><button onClick={() => onStore(entry.store)}>{entry.store}<small>{entry.storeCode || "Código não informado"}</small></button></th>
             {visible.map((item) => {
               const result = entry.indicators[item.id] || { status: "unknown" as StatusKey, value: null, target: null };
+              if (!resultHasData(result)) return <td key={item.id}><span className="matrix-no-result">{formatResult(result, item.id)}</span></td>;
               if (hideMetaStatus || pendingIndicators.has(item.id)) return <td key={item.id}><strong className="matrix-result">{formatResult(result, item.id)}</strong><StorePlacement indicator={data.indicators[item.id]} store={entry.store} hideMetaStatus={hideMetaStatus || pendingIndicators.has(item.id)} /></td>;
               const meta = STATUS[result.status] || STATUS.unknown;
               const label = isInformational(item.id) ? "Apenas visualização" : meta.label;
@@ -1467,7 +1468,7 @@ export default function Home() {
           {authError && <p className="auth-message access-error" role="alert">{authError}</p>}
           {view === "overview" && <>
             <section className="page-head"><div><span className="eyebrow">Visão executiva</span><h1>Visão Geral da Operação</h1><p>{hideMetaStatus ? "Resultados consolidados das lojas no período selecionado." : "O que está saudável, onde agir e quais lojas exigem atenção."}</p></div><span className="data-chip">{filteredIndicators.reduce((sum, item) => sum + item.records.length, 0).toLocaleString("pt-BR")} registros no recorte</span></section>
-            {rotationEntry && <section className={`panel overview-rotation-card${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>Resumo rotativo</h2><p>Visão 360° de cada loja, com todos os indicadores.</p></div><span className="rotation-timer">Troca após 10s sem interação</span></div><div className="rotation-store-card"><div className="rotation-heading"><span>Visão 360° da loja</span><strong>{rotationEntry.store.store}</strong><small>{rotationEntry.store.storeCode || "—"}</small></div><div className="rotation-store-metrics">{filteredIndicators.map((metric) => { const result = rotationEntry.store.indicators[metric.id]; return <div key={metric.id}><span>{metric.label}</span><strong><ResultValue result={result} id={metric.id} /></strong><StorePlacement indicator={workingData.indicators[metric.id]} store={rotationEntry.store.store} hideMetaStatus={hideMetaForIndicator(workingData.indicators[metric.id])} />{!hideMetaForIndicator(workingData.indicators[metric.id]) && <Badge status={result?.status || "unknown"} informational={isInformational(metric.id)} />}</div>; })}</div></div><div className="rotation-dots" aria-label="Navegação do resumo rotativo"><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition - 1 + rotationTotal) % rotationTotal); }}>‹</button><span>{rotationPosition + 1} / {rotationTotal}</span><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition + 1) % rotationTotal); }}>›</button></div></section>}
+            {rotationEntry && <section className={`panel overview-rotation-card${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>Resumo rotativo</h2><p>Visão 360° de cada loja, com todos os indicadores.</p></div><span className="rotation-timer">Troca após 10s sem interação</span></div><div className="rotation-store-card"><div className="rotation-heading"><span>Visão 360° da loja</span><strong>{rotationEntry.store.store}</strong><small>{rotationEntry.store.storeCode || "—"}</small></div><div className="rotation-store-metrics">{filteredIndicators.map((metric) => { const result = rotationEntry.store.indicators[metric.id]; return <div key={metric.id}><span>{metric.label}</span><strong><ResultValue result={result} id={metric.id} /></strong>{resultHasData(result) && <StorePlacement indicator={workingData.indicators[metric.id]} store={rotationEntry.store.store} hideMetaStatus={hideMetaForIndicator(workingData.indicators[metric.id])} />}{resultHasData(result) && !hideMetaForIndicator(workingData.indicators[metric.id]) && <Badge status={result?.status || "unknown"} informational={isInformational(metric.id)} />}</div>; })}</div></div><div className="rotation-dots" aria-label="Navegação do resumo rotativo"><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition - 1 + rotationTotal) % rotationTotal); }}>‹</button><span>{rotationPosition + 1} / {rotationTotal}</span><button type="button" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((rotationPosition + 1) % rotationTotal); }}>›</button></div></section>}
             <section className="summary-grid">
               <article><Building2 /><span>Lojas analisadas</span><strong>{workingData.stores.length}</strong></article>
               {hideMetaStatus ? <article><BarChart3 /><span>Ciclos no período</span><strong>{cyclesInAnalysisRange(cycle, startDate, endDate)}</strong></article> : <><article><CircleGauge /><span>Indicadores dentro</span><strong>{good}</strong></article><article><AlertTriangle /><span>Indicadores fora</span><strong>{bad}</strong></article></>}
@@ -1481,9 +1482,9 @@ export default function Home() {
 
           {view === "indicator" && chosen && <>
             <section className="page-head"><div><span className="eyebrow">Indicador</span><h1>{chosen.label}</h1><p>{chosenHideMetaStatus ? "Resultado consolidado do período selecionado." : "Meta, evolução, ranking e registros normalizados."}</p></div><div className="page-head-actions"><button className="refresh" type="button" onClick={() => exportIndicatorExcel(chosen, { cycle, startDate, endDate, stores: store, status: chosenHideMetaStatus ? "" : statusFilter }, data.source.fileName)}><Download size={16} />Exportar Excel</button>{!chosenHideMetaStatus && (!isWithdrawal(chosen.id) || store.length > 0) && <Badge status={chosen.current.status} informational={isInformational(chosen.id)} />}</div></section>
-             <section className={`summary-grid ${chosenHideMetaStatus ? "" : "three"}`}><article><span>{chosenHideMetaStatus ? "Resultado do período" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{!resultHasData(chosen.current) ? <ResultValue result={chosen.current} id={chosen.id} /> : isWithdrawal(chosen.id) && !chosenHideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!chosenHideMetaStatus && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{!resultHasData(chosen.current) ? "Sem informação" : isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>
+            <section className={`summary-grid ${chosenHideMetaStatus ? "" : "three"}`}><article><span>{chosenHideMetaStatus ? "Resultado do período" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{!resultHasData(chosen.current) ? <ResultValue result={chosen.current} id={chosen.id} /> : isWithdrawal(chosen.id) && !chosenHideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!chosenHideMetaStatus && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{!resultHasData(chosen.current) ? "Sem Resultado" : isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>
              {!resultHasData(chosen.current)
-               ? <section className="panel no-indicator-data" role="status"><strong>Sem informações de {chosen.label} {cycle ? `no ciclo ${cycle}` : "no período selecionado"}.</strong><p>O resultado está zerado enquanto aguardamos dados deste indicador para o recorte escolhido.</p></section>
+               ? <section className="panel no-indicator-data" role="status"><strong>Sem Resultado de {chosen.label} {cycle ? `no ciclo ${cycle}` : "no período selecionado"}.</strong><p>Não há informação desse indicador para as lojas e datas selecionadas.</p></section>
                : isWithdrawal(chosen.id)
                   ? <><section className="panel"><h2>{chosen.label}</h2><RankingSummary indicator={chosen} cycle={cycle} startDate={startDate} endDate={endDate} /><IndicatorDetailTable indicator={chosen} onStore={openStore} currentUser={currentUser} cycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section><StoreComparisonChart indicator={chosen} hideMetaStatus={chosenHideMetaStatus} /><section className="panel"><h2>{trendTitle(chosen)}</h2><Trend indicator={chosen} selectedCycle={cycle} hideMetaStatus={chosenHideMetaStatus} /></section></>
                 : chosen.id === "medallia"
@@ -1494,10 +1495,10 @@ export default function Home() {
           </>}
 
           {view === "store" && storeRow && <>
-            <section className="page-head"><div><span className="eyebrow">Visão 360° da Loja</span><h1 className="store-title">{storeRow.store} <small>{storeRow.storeCode}</small></h1><p>Todos os indicadores disponíveis no período selecionado.</p></div><button className="back" onClick={() => setView("overview")}>Voltar à visão geral</button></section>
+            <section className="page-head"><div><span className="eyebrow">Visão 360° da Loja</span><h1 className="store-title">{storeRow.store} <small>{storeRow.storeCode}</small></h1><p>Indicadores disponíveis no período selecionado.</p></div><button className="back" onClick={() => setView("overview")}>Voltar à visão geral</button></section>
             <div className="kpi-grid">{(presentationData || workingData).filters.indicators.map((item) => {
               const result = storeRow.indicators[item.id]; const source = workingData.indicators[item.id];
-              return <button className="kpi-card" key={item.id} onClick={() => openIndicator(item.id)}><span className="kpi-label">{item.label}</span><strong><ResultValue result={result} id={item.id} /></strong><StorePlacement indicator={workingData.indicators[item.id]} store={storeRow.store} hideMetaStatus={hideMetaForIndicator(workingData.indicators[item.id])} />{!hideMetaForIndicator(workingData.indicators[item.id]) && <><span className="kpi-meta">{isInformational(item.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(item.id, result?.target ?? null)}`}</span><Badge status={result?.status || "unknown"} informational={isInformational(item.id)} /></>}<ChevronRight className="kpi-arrow" size={17} />{source?.records.some((r) => r.store === storeRow.store && r.complaints) && <span className="has-note">Possui reclamações registradas</span>}</button>;
+              return <button className="kpi-card" key={item.id} onClick={() => openIndicator(item.id)}><span className="kpi-label">{item.label}</span><strong><ResultValue result={result} id={item.id} /></strong>{resultHasData(result) && <StorePlacement indicator={workingData.indicators[item.id]} store={storeRow.store} hideMetaStatus={hideMetaForIndicator(workingData.indicators[item.id])} />}{resultHasData(result) && !hideMetaForIndicator(workingData.indicators[item.id]) && <><span className="kpi-meta">{isInformational(item.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(item.id, result?.target ?? null)}`}</span><Badge status={result?.status || "unknown"} informational={isInformational(item.id)} /></>}<ChevronRight className="kpi-arrow" size={17} />{source?.records.some((r) => r.store === storeRow.store && r.complaints) && <span className="has-note">Possui reclamações registradas</span>}</button>;
             })}</div>
           </>}
 

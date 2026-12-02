@@ -496,17 +496,9 @@ function parseGeneric(rows, indicator) {
       if (status.includes("dentro") || status.includes("conforme")) value = 1;
       else if (status.includes("fora") || status.includes("nao conforme")) value = 0;
     }
-    if (value == null && indicator.id === "arruamento") {
-      // A aba de Arruamento pode trazer a loja e o ciclo antes de preencher
-      // as colunas de apuração. Não use o último número da linha como
-      // percentual: em ciclos vazios ele costuma ser o próprio número do
-      // ciclo (por exemplo, 15), que viraria 15% incorretamente.
-      value = null;
-    } else if (value == null) {
-      const candidate = row.map(number).findLast((item) => item != null);
-      if (candidate == null) return [];
-      value = indicator.id === "saldo-pedidos" ? candidate : ratio(candidate);
-    }
+    // Sem valor numa coluna reconhecida, mantemos a ausência como nula.
+    // Nunca inferimos resultado pelo último número da linha: ele pode ser o
+    // ciclo, uma meta ou uma quantidade de referência, criando falsos resultados.
     return [record(indicator, {
       storeCode: store.code, store: store.name,
       sourceRow: h + rowOffset + 2,
@@ -588,7 +580,6 @@ function quality(records, workbook, resolvedSheets) {
     invalid_date: { impact: "O registro pode ficar fora do ciclo ou do período filtrado.", resolution: "Corrija a data na planilha e importe novamente." },
     invalid_percent: { impact: "O resultado pode distorcer o ranking e o status da meta.", resolution: "Revise a unidade da coluna: percentual deve estar entre 0% e 100%." },
     missing_store_code: { impact: "A loja pode não ser conciliada com pedidos e outras fontes.", resolution: "Preencha o código oficial da loja na origem." },
-    missing_value: { impact: "O indicador aparece sem resultado para a loja.", resolution: "Preencha o valor do indicador ou corrija a coluna de origem." },
     duplicate_grain: { impact: "O resultado pode estar contado mais de uma vez.", resolution: "Remova duplicidades mantendo uma linha por loja, indicador, ciclo e data." },
     corrected_store_identity: { impact: "O sistema normalizou a identificação antes de calcular.", resolution: "Padronize nome e código da loja na planilha para evitar correções automáticas." },
   };
@@ -612,7 +603,6 @@ function quality(records, workbook, resolvedSheets) {
       }
     }
     if (!item.storeCode) add("medium", "missing_store_code", `Loja sem código: ${item.store}`, { indicator: item.indicator });
-    if (item.value == null) add("medium", "missing_value", `Indicador vazio: ${item.store}`, { indicator: item.indicator });
     if (item.unit === "percent" && item.value != null && (item.value < 0 || item.value > 1.2)) add("high", "invalid_percent", `Percentual fora do intervalo: ${item.value}`, { indicator: item.indicator, store: item.store });
     if (!["recebimento", "retirada", "retirada-cancelados", "entrega-cancelados"].includes(item.indicator)) {
       const key = [item.indicator, item.storeCode || normalizeText(item.store), item.cycle, item.date].join("|");
