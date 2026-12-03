@@ -150,9 +150,15 @@ function indicatorMaturityEndForRange(indicatorId: string, cycle: string, startD
   if (!maturityCycle) return null;
   return indicatorMaturityEnd(indicatorId, maturityCycle, storeCodes, endDate);
 }
+function isMaturityPending(indicatorId: string, maturityEnd: string | null, today = saoPauloToday()) {
+  if (!maturityEnd) return false;
+  // A apuração de Retirada fecha no próprio dia em que o backlog limite é
+  // importado; Recebimento mantém a janela até o fim do último dia previsto.
+  return indicatorId === "retirada" ? today < maturityEnd : today <= maturityEnd;
+}
 function isCycleMaturityPending(indicatorId: string, cycle: string, startDate: string, endDate: string, storeCodes: Array<string | null | undefined>) {
   const maturityEnd = indicatorMaturityEndForRange(indicatorId, cycle, startDate, endDate, storeCodes);
-  return Boolean(maturityEnd && saoPauloToday() <= maturityEnd);
+  return isMaturityPending(indicatorId, maturityEnd);
 }
 const isInformational = (id: string) => INFORMATIONAL_INDICATORS.has(id);
 const isWithdrawal = (id: string) => id === "retirada";
@@ -829,7 +835,7 @@ function indicatorScopeInfo(indicator: Indicator, cycle: string, startDate: stri
   const maturityEnd = maturityCycle
     ? indicatorMaturityEnd(indicator.id, maturityCycle, indicator.ranking.map((row) => row.storeCode), endDate)
     : null;
-  const maturityPending = Boolean(maturityEnd && todayIso <= maturityEnd);
+  const maturityPending = isMaturityPending(indicator.id, maturityEnd, todayIso);
   const maturityMessage = maturityPending
     ? (Boolean(CYCLE_PERIODS[maturityCycle] && CYCLE_PERIODS[maturityCycle].end >= todayIso)
       ? `Apuração de ${indicator.label} em andamento — após o encerramento do ciclo, aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`
