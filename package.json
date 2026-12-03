@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c blue,green \"node server/index.mjs\" \"vinext dev\"",
     "build": "vinext build",
-    "start": "vinext start",
+    "start": "node server/start.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "dev:web": "vinext dev",
     "api": "node server/index.mjs",

@@ -3,9 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { authorize } from "../../../server/auth.mjs";
-import { databaseConfigured, getSql, loadDashboardFromDatabase, loadSourceWorkbook, logAuditEvent, recordIndicatorImport, saveSnapshotToDatabase, saveSourceWorkbook } from "../../../server/db.mjs";
+import { databaseConfigured, getSql, loadDashboardFromDatabase, loadMedalliaAutomaticSnapshot, loadSourceWorkbook, logAuditEvent, recordIndicatorImport, saveSnapshotToDatabase, saveSourceWorkbook } from "../../../server/db.mjs";
 import { loadOneDriveWorkbook, oneDriveConfigured } from "../../../server/onedrive.mjs";
 import { parseWorkbook } from "../../../server/parser.mjs";
+import { applyMedalliaAutomaticSnapshot } from "../../../server/medallia-data.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,7 +80,7 @@ export async function POST(request: Request) {
     temporaryWorkbook = path.join(directory, `.upload-${id}.xlsx`);
     fs.writeFileSync(temporaryWorkbook, bytes, { flag: "wx", mode: 0o600 });
 
-    const snapshot = parseWorkbook(temporaryWorkbook);
+    let snapshot = parseWorkbook(temporaryWorkbook);
     if (!snapshot?.stores?.length || !snapshot?.indicators || !Object.keys(snapshot.indicators).length) {
       throw new Error("A planilha não contém dados válidos de indicadores; a versão atual foi preservada.");
     }
@@ -116,6 +117,10 @@ export async function POST(request: Request) {
       fs.renameSync(temporaryWorkbook, workbookPath);
       temporaryWorkbook = null;
       if (databaseConfigured()) await saveSourceWorkbook(getSql(), { fileName: safeName, bytes });
+    }
+    if (databaseConfigured()) {
+      const automaticMedallia = await loadMedalliaAutomaticSnapshot(getSql());
+      if (automaticMedallia) snapshot = applyMedalliaAutomaticSnapshot(snapshot, automaticMedallia);
     }
     writeJsonAtomically(snapshotPath, snapshot);
     // Persistência definitiva: o disco do container é apagado a cada deploy, o banco não.

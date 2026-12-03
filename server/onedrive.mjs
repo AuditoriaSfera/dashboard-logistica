@@ -12,6 +12,18 @@ export function oneDriveConfigured() {
   );
 }
 
+function graphConfigured() {
+  return Boolean(setting("ONEDRIVE_TENANT_ID") && setting("ONEDRIVE_CLIENT_ID") && setting("ONEDRIVE_CLIENT_SECRET") && setting("ONEDRIVE_DRIVE_ID"));
+}
+
+export function medalliaOneDriveConfigured() {
+  return Boolean(graphConfigured() && (setting("MEDALLIA_ONEDRIVE_ITEM_ID") || medalliaFilePath()));
+}
+
+function medalliaFilePath() {
+  return setting("MEDALLIA_ONEDRIVE_FILE_PATH") || "Automação Dashboard/medallia-atual.json";
+}
+
 async function graphToken() {
   const body = new URLSearchParams({
     client_id: setting("ONEDRIVE_CLIENT_ID"),
@@ -31,22 +43,23 @@ async function graphToken() {
   return token.access_token;
 }
 
-function itemUrl() {
+function itemUrl({ itemId, filePath }) {
   const drive = encodeURIComponent(setting("ONEDRIVE_DRIVE_ID"));
-  const item = setting("ONEDRIVE_ITEM_ID");
+  const item = itemId;
   if (item) return `${GRAPH}/drives/${drive}/items/${encodeURIComponent(item)}`;
-  const path = setting("ONEDRIVE_FILE_PATH").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
+  const path = String(filePath || "").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
   return `${GRAPH}/drives/${drive}/root:/${path}:`;
 }
 
-export async function loadOneDriveWorkbook() {
-  if (!oneDriveConfigured()) return null;
+export async function loadOneDriveFile({ itemId = "", filePath = "" } = {}) {
+  if (!graphConfigured() || (!itemId && !filePath)) return null;
   const token = await graphToken();
   const headers = { authorization: `Bearer ${token}` };
-  const metadataResponse = await fetch(`${itemUrl()}?$select=id,name,lastModifiedDateTime,size,file`, { headers, cache: "no-store" });
-  if (!metadataResponse.ok) throw new Error(`Não foi possível localizar a planilha no OneDrive (${metadataResponse.status}).`);
+  const fileUrl = itemUrl({ itemId, filePath });
+  const metadataResponse = await fetch(`${fileUrl}?$select=id,name,lastModifiedDateTime,size,file`, { headers, cache: "no-store" });
+  if (!metadataResponse.ok) throw new Error(`Não foi possível localizar o arquivo no OneDrive (${metadataResponse.status}).`);
   const metadata = await metadataResponse.json();
-  const contentResponse = await fetch(`${itemUrl()}/content`, { headers, cache: "no-store", redirect: "manual" });
+  const contentResponse = await fetch(`${fileUrl}/content`, { headers, cache: "no-store", redirect: "manual" });
   const downloadUrl = contentResponse.status >= 300 && contentResponse.status < 400
     ? contentResponse.headers.get("location")
     : null;
@@ -55,5 +68,15 @@ export async function loadOneDriveWorkbook() {
     : contentResponse;
   if (!fileResponse.ok) throw new Error(`Não foi possível baixar a planilha do OneDrive (${fileResponse.status}).`);
   const bytes = Buffer.from(await fileResponse.arrayBuffer());
-  return { fileName: metadata.name || "Novas Premiações.xlsx", bytes, modifiedAt: metadata.lastModifiedDateTime || new Date().toISOString() };
+  return { fileName: metadata.name || "arquivo-do-OneDrive", bytes, modifiedAt: metadata.lastModifiedDateTime || new Date().toISOString() };
+}
+
+export async function loadOneDriveWorkbook() {
+  if (!oneDriveConfigured()) return null;
+  return loadOneDriveFile({ itemId: setting("ONEDRIVE_ITEM_ID"), filePath: setting("ONEDRIVE_FILE_PATH") });
+}
+
+export async function loadMedalliaOneDriveJson() {
+  if (!medalliaOneDriveConfigured()) return null;
+  return loadOneDriveFile({ itemId: setting("MEDALLIA_ONEDRIVE_ITEM_ID"), filePath: medalliaFilePath() });
 }

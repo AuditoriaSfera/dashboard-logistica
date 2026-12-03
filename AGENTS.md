@@ -165,7 +165,14 @@ depois que um administrador envia a planilha (Atualizar dados). O banco vazio so
 2. **OneDrive** (`server/onedrive.mjs`): variáveis `ONEDRIVE_TENANT_ID`, `ONEDRIVE_CLIENT_ID`, `ONEDRIVE_CLIENT_SECRET`,
    `ONEDRIVE_DRIVE_ID` e `ONEDRIVE_ITEM_ID` (ou `ONEDRIVE_FILE_PATH`) no Railway; app registrado no Azure com permissão
    de aplicação somente leitura (Graph `Files.Read.All`/`Sites.Read.All`). Não testado sem credenciais.
-3. **Pedidos**: a importação usa o leitor em **Python** (`server/parse_orders_large.py`) e só existe no servidor local
+3. **Medallia automático**: o processo iniciado por `npm start` consulta a cada 15 min, entre 09:30 e 13:00
+   (`America/Sao_Paulo`), o JSON em `MEDALLIA_ONEDRIVE_FILE_PATH` (padrão `Automação Dashboard/medallia-atual.json`).
+   Usa as credenciais Graph `ONEDRIVE_TENANT_ID`, `ONEDRIVE_CLIENT_ID`, `ONEDRIVE_CLIENT_SECRET` e
+   `ONEDRIVE_DRIVE_ID`, compartilhadas com a integração OneDrive, sem reutilizar `ONEDRIVE_FILE_PATH` do Excel.
+   A integração grava o estado sob a chave `medallia_auto` e aplica o resultado no snapshot principal; no primeiro
+   sincronismo conserva ciclos históricos anteriores, e os ciclos importados pelo JSON deixam de ser sobrescritos
+   pelo Excel. Exige `DATABASE_URL` e consentimento do Microsoft Graph para leitura do arquivo.
+4. **Pedidos**: a importação usa o leitor em **Python** (`server/parse_orders_large.py`) e só existe no servidor local
    (`INICIAR_DASHBOARD.cmd`). Online, `POST /api/orders/upload` responde 501 explicando isso. Para publicar pedidos:
    rode o servidor local com `DATABASE_URL` apontando para a **URL pública** do Postgres do Railway
    (`DATABASE_PUBLIC_URL`); o import grava resumo, registros e histórico no banco e o site online passa a exibi-los.

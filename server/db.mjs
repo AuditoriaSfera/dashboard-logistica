@@ -525,6 +525,13 @@ export async function loadDashboardFromDatabase(sql) {
   return orders ? { ...dashboard, orders } : dashboard;
 }
 
+export async function loadMedalliaAutomaticSnapshot(sql) {
+  if (!sql) return null;
+  await ensureSchema(sql);
+  const [row] = await sql`select data from public.dashboard_snapshots where key = 'medallia_auto'`;
+  return row?.data || null;
+}
+
 export async function loadOrderRecordsFromDatabase(sql) {
   await ensureSchema(sql);
   const [summary] = await sql`select data from public.dashboard_snapshots where key = ${ORDERS_KEY}`;

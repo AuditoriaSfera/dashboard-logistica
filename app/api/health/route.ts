@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { databaseConfigured, databaseStatus, getSql } from "../../../server/db.mjs";
-import { oneDriveConfigured } from "../../../server/onedrive.mjs";
+import { medalliaOneDriveConfigured, oneDriveConfigured } from "../../../server/onedrive.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +15,8 @@ export async function GET() {
     commit: (process.env.RAILWAY_GIT_COMMIT_SHA || "").slice(0, 7) || null,
     railway: Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID),
     onedriveConfigured: oneDriveConfigured(),
+    medalliaOneDriveConfigured: medalliaOneDriveConfigured(),
+    medalliaAutomaticReady: configured && medalliaOneDriveConfigured(),
     database: { configured, connected: false },
     dataSource: "files",
   };

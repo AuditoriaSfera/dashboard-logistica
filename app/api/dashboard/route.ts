@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { authorize } from "../../../server/auth.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { databaseConfigured, getSql, loadDashboardFromDatabase } from "../../../server/db.mjs";
+import { databaseConfigured, getSql, loadDashboardFromDatabase, loadMedalliaAutomaticSnapshot } from "../../../server/db.mjs";
 import { applyReceivingRegisterToDashboard, listReceivingInvoices } from "../../../server/receiving.mjs";
 import { applyRetiradaOverdueEvents, listRetiradaOverdueEvents, recordNewlyOverdueOrders } from "../../../server/retirada-overdue.mjs";
 import { loadBacklog } from "../../../server/backlog.mjs";
 import { applyArruamentoPortalToDashboard } from "../../../server/arruamento-indicator.mjs";
 import { listArruamentoPortalSnapshotsIncludingSources } from "../../../server/arruamento-portal-snapshots.mjs";
+import { applyMedalliaAutomaticSnapshot } from "../../../server/medallia-data.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,14 +84,16 @@ export async function GET(request: Request) {
   if (access.error) return access.error;
   try {
     const { snapshot: rawSnapshot, source } = await readSnapshotPreferringDatabase();
+    const automaticMedallia = source === "database" ? await loadMedalliaAutomaticSnapshot(getSql()) : null;
+    const withAutomaticMedallia = automaticMedallia ? applyMedalliaAutomaticSnapshot(rawSnapshot, automaticMedallia) : rawSnapshot;
     if (source !== "file-fallback") {
       const backlog = await loadBacklog();
       await recordNewlyOverdueOrders(backlog);
     }
     const sql = source === "database" ? getSql() : null;
     const withArruamento = sql
-      ? applyArruamentoPortalToDashboard(rawSnapshot, await listArruamentoPortalSnapshotsIncludingSources(sql, access.user.stores, access.user.accountType === "admin"))
-      : rawSnapshot;
+      ? applyArruamentoPortalToDashboard(withAutomaticMedallia, await listArruamentoPortalSnapshotsIncludingSources(sql, access.user.stores, access.user.accountType === "admin"))
+      : withAutomaticMedallia;
     const withReceiving = sql ? applyReceivingRegisterToDashboard(withArruamento, await listReceivingInvoices(sql)) : withArruamento;
     const overdueEvents = source === "file-fallback" ? [] : await listRetiradaOverdueEvents();
     const snapshot = applyRetiradaOverdueEvents(withReceiving, overdueEvents);
