@@ -173,3 +173,37 @@ export function applyMedalliaAutomaticSnapshot(dashboard, automatic) {
     quality: dashboard.quality ? { ...dashboard.quality, issues: oldIssues, summary: qualitySummary } : dashboard.quality,
   };
 }
+
+export function preserveMedalliaFromDashboard(snapshot, previous) {
+  const previousIndicator = previous?.indicators?.medallia;
+  if (!previousIndicator) return snapshot;
+  const previousStores = new Map((previous.stores || []).map((store) => [canonicalCode(store.storeCode), store.indicators?.medallia]));
+  const oldRecordCount = previousIndicator.records?.length || 0;
+  const newRecordCount = snapshot.indicators?.medallia?.records?.length || 0;
+  const stores = (snapshot.stores || []).map((store) => {
+    const medallia = previousStores.get(canonicalCode(store.storeCode));
+    return medallia ? { ...store, indicators: { ...(store.indicators || {}), medallia } } : store;
+  });
+  const nonMedalliaAlerts = (snapshot.alerts || []).filter((alert) => alert.indicator !== "medallia");
+  const medalliaAlerts = (previous.alerts || []).filter((alert) => alert.indicator === "medallia");
+  const nonMedalliaIssues = (snapshot.quality?.issues || []).filter((issue) => issue.indicator !== "medallia");
+  const medalliaIssues = (previous.quality?.issues || []).filter((issue) => issue.indicator === "medallia");
+  const issues = [...nonMedalliaIssues, ...medalliaIssues];
+  const summary = issues.reduce((result, issue) => ({ ...result, [issue.severity]: (result[issue.severity] || 0) + 1 }), {});
+  return {
+    ...snapshot,
+    indicators: { ...(snapshot.indicators || {}), medallia: previousIndicator },
+    stores,
+    alerts: [...nonMedalliaAlerts, ...medalliaAlerts],
+    filters: {
+      ...(snapshot.filters || {}),
+      cycles: [...new Set([...(snapshot.filters?.cycles || []), ...(previous.filters?.cycles || [])].map(Number).filter(Number.isFinite))].sort((a, b) => a - b),
+    },
+    indicatorSources: { ...(snapshot.indicatorSources || {}), ...(previous.indicatorSources?.medallia ? { medallia: previous.indicatorSources.medallia } : {}) },
+    meta: {
+      ...(snapshot.meta || {}),
+      recordCount: Math.max(0, Number(snapshot.meta?.recordCount || 0) - newRecordCount + oldRecordCount),
+    },
+    quality: snapshot.quality ? { ...snapshot.quality, issues, summary } : snapshot.quality,
+  };
+}
