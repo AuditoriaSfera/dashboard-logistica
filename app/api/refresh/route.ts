@@ -6,7 +6,7 @@ import { authorize } from "../../../server/auth.mjs";
 import { databaseConfigured, getSql, loadDashboardFromDatabase, loadMedalliaAutomaticSnapshot, loadSourceWorkbook, logAuditEvent, recordIndicatorImport, saveSnapshotToDatabase, saveSourceWorkbook } from "../../../server/db.mjs";
 import { loadOneDriveWorkbook, oneDriveConfigured } from "../../../server/onedrive.mjs";
 import { parseWorkbook } from "../../../server/parser.mjs";
-import { applyMedalliaAutomaticSnapshot, preserveMedalliaFromDashboard } from "../../../server/medallia-data.mjs";
+import { applyMedalliaAutomaticSnapshot } from "../../../server/medallia-data.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,16 +40,6 @@ export async function POST(request: Request) {
     const admin = await requireAdministrator(request);
     const directory = dataDirectory();
     fs.mkdirSync(directory, { recursive: true });
-    const snapshotPath = path.join(directory, "dashboard-snapshot.json");
-    let previousDashboard: any = null;
-    if (databaseConfigured()) {
-      try { previousDashboard = await loadDashboardFromDatabase(getSql()); }
-      catch (error) { console.error("[refresh] Banco indisponível ao preservar Medallia:", (error as { code?: string })?.code || (error as Error)?.message); }
-    }
-    if (!previousDashboard && fs.existsSync(snapshotPath)) {
-      try { previousDashboard = JSON.parse(fs.readFileSync(snapshotPath, "utf8")); }
-      catch { /* um snapshot local inválido não impede o uso do snapshot principal do banco */ }
-    }
     let sourceName = "Novas Premiações.xlsx";
     let bytes: Buffer | null = null;
     const contentType = request.headers.get("content-type") || "";
@@ -96,6 +86,7 @@ export async function POST(request: Request) {
     }
 
     const workbookPath = path.join(directory, "Novas Premiações.xlsx");
+    const snapshotPath = path.join(directory, "dashboard-snapshot.json");
     const ordersPath = path.join(directory, "pedidos-cumulativos.json");
     const stat = fs.statSync(temporaryWorkbook);
     snapshot.source = { ...snapshot.source, path: safeName, fileName: safeName, modifiedAt: connectedModifiedAt || stat.mtime.toISOString(), size: stat.size, uploadedAt: new Date().toISOString() };
@@ -127,7 +118,6 @@ export async function POST(request: Request) {
       temporaryWorkbook = null;
       if (databaseConfigured()) await saveSourceWorkbook(getSql(), { fileName: safeName, bytes });
     }
-    snapshot = preserveMedalliaFromDashboard(snapshot, previousDashboard);
     if (databaseConfigured()) {
       const automaticMedallia = await loadMedalliaAutomaticSnapshot(getSql());
       if (automaticMedallia) snapshot = applyMedalliaAutomaticSnapshot(snapshot, automaticMedallia);
