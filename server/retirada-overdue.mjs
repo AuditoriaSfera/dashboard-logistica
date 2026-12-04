@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { databaseConfigured, ensureSchema, getSql } from "./db.mjs";
+import cyclePeriods from "../config/cycles.json" with { type: "json" };
 
 export const RETIRADA_OVERDUE_CUTOVER = "2026-11-26";
 const normalize = (value) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -56,11 +57,15 @@ export function filterRetiradaOverdueEvents(events, asOf = isoToday()) {
     if (!isRetiradaDeliveryType(event.deliveryType)) return false;
     const overdueDate = firstOverdueDate(String(event.captureDate || "").slice(0, 10), event.storeCode);
     return overdueDate != null && overdueDate >= RETIRADA_OVERDUE_CUTOVER && overdueDate <= asOf;
-  });
+  }).map((event) => ({ ...event, cycle: cycleForCaptureDate(event.captureDate) }));
 }
-function cycleNumber(value) {
-  const match = String(value ?? "").match(/\d+/);
-  return match ? Number(match[0]) : null;
+export function cycleForCaptureDate(value) {
+  const date = String(value ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  for (const [cycle, period] of Object.entries(cyclePeriods)) {
+    if (date >= period.start && date <= period.end) return Number(cycle);
+  }
+  return null;
 }
 function overdueCandidates(base, asOf) {
   if (asOf < RETIRADA_OVERDUE_CUTOVER) return [];
@@ -77,7 +82,7 @@ function overdueCandidates(base, asOf) {
     if (!dueDate || dueDate < RETIRADA_OVERDUE_CUTOVER || dueDate > asOf) continue;
     result.push({
       id: randomUUID(), storeCode, store: storeNames[rawCode] || storeNames[storeCode] || String(row.channel).split(/\s*[-–—]\s*/).slice(1).join(" - ").trim() || storeCode,
-      orderCode: String(row.id).trim(), cycle: cycleNumber(row.cycle), captureDate: row.date,
+      orderCode: String(row.id).trim(), cycle: cycleForCaptureDate(row.date), captureDate: row.date,
       overdueDate: dueDate,
       deliveryType: String(row.delivery || ""), captureTime: String(row.time || "").trim() || null,
     });
