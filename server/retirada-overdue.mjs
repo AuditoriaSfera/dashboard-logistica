@@ -112,11 +112,13 @@ function dateOnly(value) {
 }
 
 export function eventFromRow(row) {
+  const importedAt = row.counted_by_import_at || row.source_imported_at;
   return {
     id: row.id, storeCode: row.store_code, store: row.store_name, orderCode: row.order_code,
     cycle: row.cycle == null ? null : Number(row.cycle), captureDate: dateOnly(row.capture_date),
     overdueDate: dateOnly(row.overdue_date), deliveryType: row.delivery_type,
     captureTime: row.capture_time || null,
+    sourceImportedAt: importedAt ? (importedAt instanceof Date ? importedAt.toISOString() : new Date(importedAt).toISOString()) : null,
   };
 }
 
@@ -141,7 +143,7 @@ async function recordFileDailyRun(asOf, candidates, sourceImportedAt) {
     await fs.mkdir(directory, { recursive: true });
     if (added.length) {
       const target = eventsFile(); const temp = `${target}.${randomUUID()}.tmp`;
-      await fs.writeFile(temp, JSON.stringify([...current, ...added]), { flag: "wx", mode: 0o600 }); await fs.rename(temp, target);
+      await fs.writeFile(temp, JSON.stringify([...current, ...added.map((event) => ({ ...event, sourceImportedAt }))]), { flag: "wx", mode: 0o600 }); await fs.rename(temp, target);
     }
     dailyRuns[asOf] = { sourceImportedAt, completedAt: new Date().toISOString(), eventCount: added.length };
     const target = dailyRunsFile(); const temp = `${target}.${randomUUID()}.tmp`;
@@ -167,9 +169,9 @@ export async function recordNewlyOverdueOrders(base, asOf = isoToday()) {
         const batch = candidates.slice(start, start + 500).map((event) => ({
           id: event.id, store_code: event.storeCode, store_name: event.store, order_code: event.orderCode,
           cycle: event.cycle, capture_date: event.captureDate, overdue_date: event.overdueDate,
-          delivery_type: event.deliveryType, capture_time: event.captureTime,
+          delivery_type: event.deliveryType, capture_time: event.captureTime, source_imported_at: sourceImportedAt,
         }));
-        await tx`insert into public.retirada_overdue_events ${tx(batch, "id", "store_code", "store_name", "order_code", "cycle", "capture_date", "overdue_date", "delivery_type", "capture_time")} on conflict (store_code, order_code) do nothing`;
+        await tx`insert into public.retirada_overdue_events ${tx(batch, "id", "store_code", "store_name", "order_code", "cycle", "capture_date", "overdue_date", "delivery_type", "capture_time", "source_imported_at")} on conflict (store_code, order_code) do nothing`;
       }
       await tx`insert into public.retirada_overdue_daily_runs (overdue_date, source_imported_at, event_count) values (${asOf}::date, ${sourceImportedAt}::timestamptz, ${candidates.length}) on conflict (overdue_date) do nothing`;
     });
@@ -177,9 +179,21 @@ export async function recordNewlyOverdueOrders(base, asOf = isoToday()) {
 }
 
 export async function listRetiradaOverdueEvents() {
-  if (!databaseConfigured()) return filterRetiradaOverdueEvents(await readFileEvents());
+  if (!databaseConfigured()) {
+    const [events, dailyRuns] = await Promise.all([readFileEvents(), readFileDailyRuns()]);
+    return filterRetiradaOverdueEvents(events.map((event) => ({
+      ...event,
+      sourceImportedAt: event.sourceImportedAt || dailyRuns[event.overdueDate]?.sourceImportedAt || null,
+    })));
+  }
   const sql = getSql(); await ensureSchema(sql);
-  const rows = await sql`select * from public.retirada_overdue_events where overdue_date >= ${RETIRADA_OVERDUE_CUTOVER}::date order by overdue_date, store_name, order_code`;
+  const rows = await sql`
+    select events.*, coalesce(events.source_imported_at, runs.source_imported_at) as counted_by_import_at
+    from public.retirada_overdue_events events
+    left join public.retirada_overdue_daily_runs runs
+      on runs.overdue_date = (events.created_at at time zone 'America/Sao_Paulo')::date
+    where events.overdue_date >= ${RETIRADA_OVERDUE_CUTOVER}::date
+    order by events.overdue_date, events.store_name, events.order_code`;
   return filterRetiradaOverdueEvents(rows.map(eventFromRow));
 }
 
