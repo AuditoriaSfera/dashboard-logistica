@@ -17,7 +17,7 @@ function loadPortalScript() {
   if (window.SferaBacklogMount) return Promise.resolve();
   if (!scriptReady) scriptReady = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/backlog/portal.js?v=retirada-importacao-5";
+    script.src = "/backlog/portal.js?v=retirada-excecoes-1";
     script.onload = () => resolve();
     script.onerror = () => { script.remove(); scriptReady = null; reject(new Error("Não foi possível carregar o portal de pedidos.")); };
     document.head.appendChild(script);
@@ -68,7 +68,7 @@ export function BacklogPortal({ userId, initialView = "orders", xlsx, isAdmin = 
           fetch("/backlog/interface.html?v=shared-12", { signal: controller.signal }).then((response) => { if (!response.ok) throw new Error("Falha ao carregar a interface."); return response.text(); }),
           Promise.all([
             fetch("/backlog/style.css?v=shared-11", { signal: controller.signal }).then((response) => { if (!response.ok) throw new Error("Falha ao carregar o visual."); return response.text(); }),
-            fetch("/backlog/counted.css?v=shared-11", { signal: controller.signal }).then((response) => { if (!response.ok) throw new Error("Falha ao carregar os estilos de Retirada."); return response.text(); }),
+            fetch("/backlog/counted.css?v=retirada-excecoes-1", { signal: controller.signal }).then((response) => { if (!response.ok) throw new Error("Falha ao carregar os estilos de Retirada."); return response.text(); }),
           ]).then(([baseStyles, countedStyles]) => `${baseStyles}\n${countedStyles}`),
           loadPortalScript(), loadArruamentoScript(), loadSupervisorMessagesScript(),
         ]);

@@ -119,6 +119,8 @@ export function eventFromRow(row) {
     overdueDate: dateOnly(row.overdue_date), deliveryType: row.delivery_type,
     captureTime: row.capture_time || null,
     sourceImportedAt: importedAt ? (importedAt instanceof Date ? importedAt.toISOString() : new Date(importedAt).toISOString()) : null,
+    countsInIndicator: row.counts_in_indicator !== false,
+    indicatorExclusionReason: row.indicator_exclusion_reason || null,
   };
 }
 
@@ -197,6 +199,31 @@ export async function listRetiradaOverdueEvents() {
   return filterRetiradaOverdueEvents(rows.map(eventFromRow));
 }
 
+export async function updateRetiradaOverdueIndicatorCount(eventId, countsInIndicator) {
+  const exclusionReason = countsInIndicator ? null : "Exceção operacional";
+  if (databaseConfigured()) {
+    const sql = getSql(); await ensureSchema(sql);
+    const [row] = await sql`
+      update public.retirada_overdue_events
+      set counts_in_indicator = ${countsInIndicator}, indicator_exclusion_reason = ${exclusionReason}
+      where id = ${eventId}::uuid
+      returning *`;
+    return row ? eventFromRow(row) : null;
+  }
+  const write = fileWrite.catch(() => {}).then(async () => {
+    const events = await readFileEvents();
+    const index = events.findIndex((event) => event.id === eventId);
+    if (index < 0) return null;
+    const updated = { ...events[index], countsInIndicator, indicatorExclusionReason: exclusionReason };
+    const next = events.slice(); next[index] = updated;
+    const file = eventsFile(); const temp = `${file}.${randomUUID()}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 }); await fs.rename(temp, file);
+    return updated;
+  });
+  fileWrite = write;
+  return write;
+}
+
 export function applyRetiradaOverdueEvents(snapshot, events) {
   const indicator = snapshot?.indicators?.retirada;
   if (!indicator) return snapshot;
@@ -205,7 +232,7 @@ export function applyRetiradaOverdueEvents(snapshot, events) {
     return !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < RETIRADA_OVERDUE_CUTOVER;
   });
   const countedDays = new Set();
-  const appended = events.filter((event) => event.overdueDate >= RETIRADA_OVERDUE_CUTOVER).map((event) => {
+  const appended = events.filter((event) => event.countsInIndicator !== false && event.overdueDate >= RETIRADA_OVERDUE_CUTOVER).map((event) => {
     const dayKey = `${event.storeCode}|${event.cycle ?? "sem-ciclo"}|${event.overdueDate}`;
     const firstOrderOfDay = !countedDays.has(dayKey);
     countedDays.add(dayKey);

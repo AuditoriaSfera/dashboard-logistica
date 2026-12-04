@@ -189,9 +189,11 @@ const auditActionLabel: Record<string, string> = {
   "session-start": "Entrou no dashboard", "session-end": "Saiu do dashboard",
   "view-open": "Entrou no menu", "view-close": "Saiu do menu", "orders-import": "Importou pedidos", "arruamento-import": "Importou arruamento",
   "dashboard-import": "Importou dashboard", "dashboard-refresh": "Atualizou dashboard",
+  "retirada-overdue-include": "Reativou pedido na Retirada", "retirada-overdue-exclude": "Excluiu atraso do indicador Retirada",
 };
 const auditEntityLabel: Record<string, string> = {
   session: "Acesso ao dashboard", "dashboard-view": "Menu/indicador", orders: "Pedidos", "arruamento-workbook": "Planilha de arruamento", dashboard: "Dashboard",
+  "retirada-overdue-event": "Pedido atrasado da Retirada",
 };
 const auditViewLabel = (view: string, indicatorId: string, indicators: Array<{ id: string; label: string }>) => {
   if (view === "indicator") return indicators.find((item) => item.id === indicatorId)?.label || "Indicador";
@@ -210,6 +212,9 @@ function auditDetails(event: AuditEvent) {
   if (metadata.cycle) parts.push(`Ciclo: ${String(metadata.cycle)}`);
   if (metadata.imported != null) parts.push(`Novos: ${String(metadata.imported)}`);
   if (metadata.ignoredDuplicates != null) parts.push(`Duplicados ignorados: ${String(metadata.ignoredDuplicates)}`);
+  if (metadata.orderCode) parts.push(`Pedido: ${String(metadata.orderCode)}`);
+  if (typeof metadata.countsInIndicator === "boolean") parts.push(metadata.countsInIndicator ? "Incluído no indicador" : "Atrasado, fora do indicador");
+  if (metadata.reason) parts.push(`Motivo: ${String(metadata.reason)}`);
   if (metadata.replacedHistory) parts.push("Histórico anterior substituído");
   if (metadata.durationSeconds != null) {
     const seconds = Math.max(0, Number(metadata.durationSeconds));
@@ -1278,6 +1283,14 @@ export default function Home() {
     // A leitura inicial sincroniza a interface com a API local do Excel.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (currentUser && !currentUser.mustChangePassword) void load();
+  }, [load, currentUser?.id, currentUser?.mustChangePassword]);
+
+  useEffect(() => {
+    const refreshDashboard = () => {
+      if (currentUser && !currentUser.mustChangePassword) void load();
+    };
+    window.addEventListener("sfera-dashboard-refresh", refreshDashboard);
+    return () => window.removeEventListener("sfera-dashboard-refresh", refreshDashboard);
   }, [load, currentUser?.id, currentUser?.mustChangePassword]);
 
   useEffect(() => {
