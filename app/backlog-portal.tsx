@@ -43,7 +43,7 @@ function loadSupervisorMessagesScript() {
   if (window.SferaSupervisorMessagesMount) return Promise.resolve();
   if (!supervisorMessagesScriptReady) supervisorMessagesScriptReady = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/backlog/supervisor-messages.js?v=5";
+    script.src = "/backlog/supervisor-messages.js?v=6";
     script.onload = () => resolve();
     script.onerror = () => { script.remove(); supervisorMessagesScriptReady = null; reject(new Error("Não foi possível carregar as mensagens para supervisores.")); };
     document.head.appendChild(script);

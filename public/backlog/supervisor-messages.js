@@ -101,7 +101,7 @@
     const canvas = $("#supervisorCanvas");
     if (!canvas) return;
     const context = canvas.getContext("2d");
-    const width = 1400, header = 205, footer = 54, dateLineHeight = 25;
+    const width = 1400, header = 230, footer = 54, dateLineHeight = 25;
     context.font = "15px Segoe UI, Arial";
     const dateLines = stores.map((store) => {
       if (!store.overdueDates.length) return [];
@@ -110,7 +110,7 @@
       for (const [date, count] of store.overdueDates) {
         const label = `${brazilDate(date)} · ${count} pedido${count === 1 ? "" : "s"}`;
         const chipWidth = context.measureText(label).width + 30;
-        if (line.length && lineWidth + chipWidth > width - 100) { lines.push(line); line = []; lineWidth = 0; }
+        if (line.length && lineWidth + chipWidth > width - 300) { lines.push(line); line = []; lineWidth = 0; }
         line.push({ label, width: chipWidth });
         lineWidth += chipWidth + 10;
       }
@@ -123,7 +123,7 @@
     context.fillStyle = "#f3f7fb";
     context.fillRect(0, 0, width, canvas.height);
     context.fillStyle = "#132c42";
-    context.fillRect(0, 0, width, 145);
+    context.fillRect(0, 0, width, 175);
     context.fillStyle = "#70d0ff";
     context.font = "bold 16px Segoe UI, Arial";
     context.fillText("SFERA  /  PORTAL DE PEDIDOS", 38, 38);
@@ -137,7 +137,7 @@
     const importedAt = selectedAt ? brazilTime(selectedAt) : "Sem importação registrada";
     const total = stores.reduce((sum, store) => sum + store.total, 0);
     context.fillText(`${selectedModality()} · Atualização: ${importedAt} · ${stores.length} lojas · ${total} pedidos em aberto`, 38, 151, 1300);
-    const tableTop = 160;
+    const tableTop = 185;
     context.fillStyle = "#dce8f2";
     context.fillRect(25, tableTop, width - 50, 40);
     context.fillStyle = "#40566b";
@@ -161,16 +161,16 @@
       context.fillStyle = store.overdueDates.length ? "#b3483f" : "#27846f";
       context.fillText(String(store.overdueDates.reduce((sum, [, count]) => sum + count, 0)), 930, y + 31);
       context.textAlign = "left";
-      context.font = "bold 11px Segoe UI, Arial";
-      context.fillStyle = "#40566b";
-      context.fillText("DATAS DE CAPTAÇÃO:", 42, y + 55);
       if (!dateLines[index].length) {
-        context.font = "14px Segoe UI, Arial";
+        context.font = "13px Segoe UI, Arial";
         context.fillStyle = "#60758a";
-        context.fillText("Nenhum pedido atrasado", 105, y + 54);
+        context.fillText("Sem pedidos atrasados", 42, y + 57);
       } else {
+        context.font = "bold 11px Segoe UI, Arial";
+        context.fillStyle = "#40566b";
+        context.fillText("DATAS DE CAPTAÇÃO:", 42, y + 55);
         dateLines[index].forEach((line, lineIndex) => {
-          let x = 105;
+          let x = 250;
           const chipY = y + 78 + lineIndex * 26;
           for (const chip of line) {
             context.fillStyle = "#fff0ed";
