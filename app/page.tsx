@@ -160,6 +160,8 @@ function isCycleMaturityPending(indicatorId: string, cycle: string, startDate: s
   const maturityEnd = indicatorMaturityEndForRange(indicatorId, cycle, startDate, endDate, storeCodes);
   return isMaturityPending(indicatorId, maturityEnd);
 }
+const isMetaStatusHiddenByMaturity = (indicatorId: string) =>
+  indicatorId !== "retirada" && indicatorId !== "recebimento";
 const isInformational = (id: string) => INFORMATIONAL_INDICATORS.has(id);
 const isWithdrawal = (id: string) => id === "retirada";
 const trendUnit = (id: string) => COUNT_INDICATORS.has(id) ? "quantidade do total" : "percentual do total (%)";
@@ -842,9 +844,11 @@ function indicatorScopeInfo(indicator: Indicator, cycle: string, startDate: stri
     : null;
   const maturityPending = isMaturityPending(indicator.id, maturityEnd, todayIso);
   const maturityMessage = maturityPending
-    ? (Boolean(CYCLE_PERIODS[maturityCycle] && CYCLE_PERIODS[maturityCycle].end >= todayIso)
-      ? `Apuração de ${indicator.label} em andamento — após o encerramento do ciclo, aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`
-      : `Prorrogação da apuração de ${indicator.label} — aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`)
+    ? (indicator.id === "retirada" || indicator.id === "recebimento"
+      ? `Apuração parcial de ${indicator.label} — a situação da meta considera os dados disponíveis e pode mudar até ${formatDay(maturityEnd)}.`
+      : Boolean(CYCLE_PERIODS[maturityCycle] && CYCLE_PERIODS[maturityCycle].end >= todayIso)
+        ? `Apuração de ${indicator.label} em andamento — após o encerramento do ciclo, aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`
+        : `Prorrogação da apuração de ${indicator.label} — aguarde até ${formatDay(maturityEnd)} para avaliar a meta.`)
     : "";
   const firstCycleStart = Object.values(CYCLE_PERIODS).map((period) => period.start).sort()[0] || "";
   const sourceDates = indicator.records.map((row) => dateOnly(row.date || row.periodEnd || row.periodStart)).filter((value): value is string => Boolean(value));
@@ -1355,7 +1359,8 @@ export default function Home() {
     return Object.values(workingData.indicators).filter((item) => !EXCLUSIVE_INDICATORS.has(item.id)).filter((item) => !indicatorFilter || item.id === indicatorFilter);
   }, [workingData, indicatorFilter]);
   const isMaturityPending = (id: string) => isCycleMaturityPending(id, cycle, startDate, endDate, workingData?.indicators[id]?.ranking.map((row) => row.storeCode) || []);
-  const hideMetaForIndicator = (indicator: Indicator) => hideMetaStatus || isMaturityPending(indicator.id);
+  const hidesMetaForMaturity = (id: string) => isMetaStatusHiddenByMaturity(id) && isMaturityPending(id);
+  const hideMetaForIndicator = (indicator: Indicator) => hideMetaStatus || hidesMetaForMaturity(indicator.id);
   const attentionEntries = useMemo<StoreAttentionEntry[]>(() => {
     if (!workingData) return [];
     return workingData.stores.map((storeEntry) => {
@@ -1367,7 +1372,7 @@ export default function Home() {
           const cycleName = cycleForRecord(row) || "Sem ciclo";
           recordsByCycle.set(cycleName, [...(recordsByCycle.get(cycleName) || []), row]);
         });
-        const cycles = [...recordsByCycle.entries()].filter(([cycleName]) => cycleName === "Sem ciclo" || !isCycleMaturityPending(indicator.id, cycleName, startDate, endDate, indicator.ranking.map((row) => row.storeCode))).map(([cycleName, rows]) => ({
+        const cycles = [...recordsByCycle.entries()].filter(([cycleName]) => cycleName === "Sem ciclo" || !isMetaStatusHiddenByMaturity(indicator.id) || !isCycleMaturityPending(indicator.id, cycleName, startDate, endDate, indicator.ranking.map((row) => row.storeCode))).map(([cycleName, rows]) => ({
           cycle: cycleName,
           result: aggregateRows(rows, indicator),
         })).sort((a, b) => {
@@ -1397,11 +1402,11 @@ export default function Home() {
   const storeRow = workingData?.stores.find((item) => item.store === activeStore);
   const hideMetaStatus = cyclesInAnalysisRange(cycle, startDate, endDate) >= 2;
   const chosenHideMetaStatus = chosen ? hideMetaForIndicator(chosen) : hideMetaStatus;
-  const hideFilterStatus = hideMetaStatus || Boolean(indicatorFilter && isMaturityPending(indicatorFilter));
+  const hideFilterStatus = hideMetaStatus || Boolean(indicatorFilter && hidesMetaForMaturity(indicatorFilter));
   useEffect(() => {
     if (hideFilterStatus && statusFilter) setStatusFilter("");
   }, [hideFilterStatus, statusFilter]);
-  const currentStatuses = workingData ? Object.entries(workingData.indicators).filter(([id]) => !EXCLUSIVE_INDICATORS.has(id) && !isMaturityPending(id)).map(([, item]) => item.current.status) : [];
+  const currentStatuses = workingData ? Object.entries(workingData.indicators).filter(([id]) => !EXCLUSIVE_INDICATORS.has(id) && !hidesMetaForMaturity(id)).map(([, item]) => item.current.status) : [];
   const good = currentStatuses.filter((item) => item === "good").length;
   const bad = currentStatuses.filter((item) => item === "bad").length;
   const exclusiveQualityTerms = ["saldo de pedidos", "retirada cancelados", "entrega cancelados"];
@@ -1483,7 +1488,7 @@ export default function Home() {
             indicators={filteredIndicators}
             period={attentionPeriod}
             metaHidden={hideMetaStatus}
-            pendingIndicators={filteredIndicators.filter((item) => isMaturityPending(item.id)).map((item) => item.id)}
+            pendingIndicators={filteredIndicators.filter((item) => hidesMetaForMaturity(item.id)).map((item) => item.id)}
             onOpenIndicator={openNextStepIndicator}
           />}
           {authError && <p className="auth-message access-error" role="alert">{authError}</p>}
@@ -1494,11 +1499,11 @@ export default function Home() {
               <article><Building2 /><span>Lojas analisadas</span><strong>{workingData.stores.length}</strong></article>
               {hideMetaStatus ? <article><BarChart3 /><span>Ciclos no período</span><strong>{cyclesInAnalysisRange(cycle, startDate, endDate)}</strong></article> : <><article><CircleGauge /><span>Indicadores dentro</span><strong>{good}</strong></article><article><AlertTriangle /><span>Indicadores fora</span><strong>{bad}</strong></article></>}
             </section>
-            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || isMaturityPending(item.id) || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length > 0} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaForIndicator(item)} maturityEnd={isMaturityPending(item.id) ? indicatorMaturityEndForRange(item.id, cycle, startDate, endDate, item.ranking.map((row) => row.storeCode)) : null} onOpen={() => openIndicator(item.id)} />)}</div></section>
+            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || hidesMetaForMaturity(item.id) || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length > 0} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaForIndicator(item)} maturityEnd={isMaturityPending(item.id) ? indicatorMaturityEndForRange(item.id, cycle, startDate, endDate, item.ranking.map((row) => row.storeCode)) : null} onOpen={() => openIndicator(item.id)} />)}</div></section>
             <section className="two-col overview-evolution">
               <article className={`panel${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>{evolutionIndicator ? trendTitle(evolutionIndicator) : "Evolução dos indicadores"}</h2><p>{evolutionIndicator ? `Valores exibidos em ${trendUnit(evolutionIndicator.id)}.` : "Nenhum indicador disponível neste recorte."}</p></div><div className="overview-chart-controls"><span className="rotation-timer">Troca após 10s</span>{evolutionIndicators.length > 1 && <div className="rotation-dots" aria-label="Navegação da evolução dos indicadores"><button type="button" aria-label="Indicador anterior" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((current) => current - 1); }}>‹</button><span>{evolutionPosition + 1} / {evolutionIndicators.length}</span><button type="button" aria-label="Próximo indicador" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((current) => current + 1); }}>›</button></div>}</div></div>{evolutionIndicator && <Trend key={evolutionIndicator.id} indicator={evolutionIndicator} selectedCycle={cycle} hideMetaStatus={hideMetaForIndicator(evolutionIndicator)} />}</article>
             </section>
-            {currentUser.accountType === "admin" && <section className="panel"><div className="section-title"><div><h2>Mapa de performance</h2><p>Clique em uma loja para abrir a visão 360°.</p></div></div><Matrix data={presentationData || workingData} onStore={openStore} hideMetaStatus={hideMetaStatus} pendingIndicators={new Set(filteredIndicators.filter((item) => isMaturityPending(item.id)).map((item) => item.id))} /></section>}
+            {currentUser.accountType === "admin" && <section className="panel"><div className="section-title"><div><h2>Mapa de performance</h2><p>Clique em uma loja para abrir a visão 360°.</p></div></div><Matrix data={presentationData || workingData} onStore={openStore} hideMetaStatus={hideMetaStatus} pendingIndicators={new Set(filteredIndicators.filter((item) => hidesMetaForMaturity(item.id)).map((item) => item.id))} /></section>}
           </>}
 
           {view === "indicator" && chosen && <>
@@ -1523,7 +1528,7 @@ export default function Home() {
             })}</div>
           </>}
 
-          {view === "stores" && <><section className="page-head"><div><span className="eyebrow">Lojas</span><h1>Visão 360° por loja</h1><p>Selecione uma unidade para detalhar sua operação.</p></div></section><div className="store-grid">{workingData.stores.map((item) => <button key={item.store} onClick={() => openStore(item.store)}><Store /><strong>{item.store}</strong><small className="store-code">{item.storeCode}</small><span>{hideMetaStatus ? `${Object.entries(item.indicators).filter(([id, result]) => !EXCLUSIVE_INDICATORS.has(id) && result.value != null).length} resultados no período` : `${Object.entries(item.indicators).filter(([id, result]) => !EXCLUSIVE_INDICATORS.has(id) && !isMaturityPending(id) && result.status === "bad").length} pontos de atenção`}</span><ChevronRight /></button>)}</div></>}
+            {view === "stores" && <><section className="page-head"><div><span className="eyebrow">Lojas</span><h1>Visão 360° por loja</h1><p>Selecione uma unidade para detalhar sua operação.</p></div></section><div className="store-grid">{workingData.stores.map((item) => <button key={item.store} onClick={() => openStore(item.store)}><Store /><strong>{item.store}</strong><small className="store-code">{item.storeCode}</small><span>{hideMetaStatus ? `${Object.entries(item.indicators).filter(([id, result]) => !EXCLUSIVE_INDICATORS.has(id) && result.value != null).length} resultados no período` : `${Object.entries(item.indicators).filter(([id, result]) => !EXCLUSIVE_INDICATORS.has(id) && !hidesMetaForMaturity(id) && result.status === "bad").length} pontos de atenção`}</span><ChevronRight /></button>)}</div></>}
 
           {view === "ranking" && <><section className="page-head"><div><span className="eyebrow">Benchmark interno</span><h1>Ranking de Lojas</h1><p>{hideMetaStatus ? "Resultados consolidados no período selecionado." : "Melhores e piores resultados por indicador."}</p></div></section><RankingAttentionList entries={attentionEntries} period={attentionPeriod} /><div className="indicator-panels">{filteredIndicators.map((item) => <article className="panel" key={item.id}><h2>{item.label}</h2><Ranking indicator={item} onStore={openStore} hideMetaStatus={hideMetaForIndicator(item)} /></article>)}</div></>}
 
