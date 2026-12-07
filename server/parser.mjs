@@ -37,6 +37,12 @@ export const INDICATORS = Object.entries(metricConfig).map(([id, config]) => ({
 export const normalizeText = (value) => String(value ?? "")
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, " ").trim();
+const isGeneralSummaryLabel = (value) => {
+  const normalized = normalizeText(value);
+  return normalized === "geral" || normalized === "total geral"
+    || normalized.includes("resultado geral") || normalized.includes("nps total");
+};
+const isGeneralSummaryStore = (value) => isGeneralSummaryLabel(value);
 
 const STORE_CODE_ALIASES = new Map([["23433", "25195"], ["23443", "25195"]]);
 const canonicalStoreCode = (code) => STORE_CODE_ALIASES.get(String(code ?? "")) || String(code ?? "");
@@ -478,15 +484,20 @@ function parseGeneric(rows, indicator) {
   rows.slice(h + 1).forEach((row) => {
     const rowCycle = c.cycle >= 0 ? number(row[c.cycle]) : null;
     if (rowCycle != null) activeCycle = rowCycle;
-    const labelIndex = row.findIndex((cell) => normalizeText(cell).includes("resultado geral"));
+    const labelIndex = row.findIndex(isGeneralSummaryLabel);
     if (labelIndex < 0 || activeCycle == null) return;
-    const general = row.slice(labelIndex + 1).map(number).find((item) => item != null);
-    if (general != null) generalByCycle.set(String(activeCycle), ratio(general));
+    const general = c.value >= 0 ? number(row[c.value]) : null;
+    const fallback = general == null ? row.slice(labelIndex + 1).map(number).find((item) => item != null) : general;
+    if (fallback != null) generalByCycle.set(String(activeCycle), indicator.id === "saldo-pedidos" ? fallback : ratio(fallback));
   });
+  let rowActiveCycle = null;
   return rows.slice(h + 1).flatMap((row, rowOffset) => {
     if (!row || row.every((cell) => cell == null || cell === "")) return [];
+    const rowCycle = c.cycle >= 0 ? number(row[c.cycle]) : null;
+    if (rowCycle != null) rowActiveCycle = rowCycle;
+    const cycleValue = rowCycle ?? rowActiveCycle;
     const storeCell = row[c.store];
-    if (!storeCell || /total|media|resultado geral|nps total/i.test(String(storeCell))) return [];
+    if (!storeCell || isGeneralSummaryStore(storeCell) || /total|media/i.test(String(storeCell))) return [];
     const store = storeParts(storeCell, c.code >= 0 ? row[c.code] : null);
     let value = c.value >= 0 ? number(row[c.value]) : null;
     if (value != null && indicator.id !== "saldo-pedidos") value = ratio(value);
@@ -502,7 +513,7 @@ function parseGeneric(rows, indicator) {
     return [record(indicator, {
       storeCode: store.code, store: store.name,
       sourceRow: h + rowOffset + 2,
-      cycle: c.cycle >= 0 ? number(row[c.cycle]) : null,
+      cycle: cycleValue,
       periodStart: c.start >= 0 ? excelDate(row[c.start]) : null,
       periodEnd: c.end >= 0 ? excelDate(row[c.end]) : null,
       date: c.date >= 0 ? excelDate(row[c.date]) : null,
@@ -513,7 +524,7 @@ function parseGeneric(rows, indicator) {
       statusSource: statusSource || null,
       raw: {
         ...Object.fromEntries(headers.map((header, index) => [String(header ?? `column_${index + 1}`), row[index]])),
-        resultadoGeral: generalByCycle.get(String(c.cycle >= 0 ? number(row[c.cycle]) : "")) ?? null,
+        resultadoGeral: generalByCycle.get(String(cycleValue ?? "")) ?? null,
       },
     })];
   });
@@ -704,6 +715,26 @@ export function parseWorkbook(filePath) {
           : parseGeneric(rows, indicator);
     records.push(...parsed);
   }
+  // Linhas agregadas podem aparecer como "Geral" em algumas abas. Elas
+  // alimentam o resultado oficial do ciclo, mas nunca representam lojas.
+  const generalByIndicatorCycle = new Map();
+  const activeCycles = new Map();
+  const generalRows = new Set();
+  records.forEach((item) => {
+    if (item.cycle != null) activeCycles.set(item.indicator, item.cycle);
+    const cycle = item.cycle ?? activeCycles.get(item.indicator) ?? null;
+    if (!isGeneralSummaryStore(item.store)) return;
+    generalRows.add(item);
+    if (item.value != null && cycle != null) {
+      generalByIndicatorCycle.set(`${item.indicator}|${cycle}`, item.value);
+      activeCycles.set(item.indicator, cycle);
+    }
+  });
+  const cleanRecords = records.filter((item) => !generalRows.has(item));
+  cleanRecords.forEach((item) => {
+    const official = item.cycle == null ? null : generalByIndicatorCycle.get(`${item.indicator}|${item.cycle}`);
+    if (official != null) item.raw = { ...item.raw, resultadoGeral: official };
+  });
   const canonicalStores = new Map([
     ["19826", "Partage"], ["20740", "Madureira"], ["21044", "Alcântara"],
     ["21469", "Juiz de Fora"], ["21740", "Benfica"], ["21483", "Três Rios"],
@@ -713,14 +744,14 @@ export function parseWorkbook(filePath) {
   ]);
   const codeToName = new Map(canonicalStores);
   const nameToCode = new Map();
-  records.forEach((item) => {
+  cleanRecords.forEach((item) => {
     if (item.storeCode && !/^\d+$/.test(item.store)) {
       if (!codeToName.has(String(item.storeCode))) codeToName.set(String(item.storeCode), item.store);
       nameToCode.set(normalizeText(item.store), String(item.storeCode));
     }
   });
   for (const [code, name] of canonicalStores) nameToCode.set(normalizeText(name), code);
-  records.forEach((item) => {
+  cleanRecords.forEach((item) => {
     item.storeCode = canonicalStoreCode(item.storeCode);
     const normalizedStore = normalizeText(item.store);
     if (String(item.storeCode) === "23554" || normalizedStore === "alem paraiba") {
@@ -739,7 +770,7 @@ export function parseWorkbook(filePath) {
     path: path.resolve(filePath), fileName: path.basename(filePath),
     modifiedAt: stat.mtime.toISOString(), size: stat.size, resolvedSheets,
   };
-  const model = buildModel(records, source, quality(records, workbook, resolvedSheets));
+  const model = buildModel(cleanRecords, source, quality(cleanRecords, workbook, resolvedSheets));
   const ordersPath = findOrdersWorkbook();
   let orders = null;
   if (ordersPath && fs.existsSync(ordersPath)) {

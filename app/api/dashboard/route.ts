@@ -36,6 +36,52 @@ function readSnapshot() {
 }
 
 const normalizeStore = (value: unknown) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const isGeneralSummaryStore = (value: unknown) => {
+  const label = normalizeStore(value).replace(/[^a-z0-9]+/g, " ").trim();
+  return label === "geral" || label === "resultado geral" || label === "total geral" || label === "nps total";
+};
+
+function removeGeneralSummaryRows(snapshot: any) {
+  if (!snapshot || typeof snapshot !== "object") return snapshot;
+  const indicators = Object.fromEntries(Object.entries(snapshot.indicators || {}).map(([id, rawIndicator]: [string, any]) => {
+    const originalRecords = Array.isArray(rawIndicator.records) ? rawIndicator.records : [];
+    const generalRows = originalRecords.filter((row: any) => isGeneralSummaryStore(row.store));
+    const generalByCycle: Record<string, number> = { ...(rawIndicator.generalByCycle || {}) };
+    let activeCycle: number | null = null;
+    for (const row of originalRecords) {
+      if (row.cycle != null && Number.isFinite(Number(row.cycle))) activeCycle = Number(row.cycle);
+      if (!isGeneralSummaryStore(row.store) || row.value == null) continue;
+      const cycle = row.cycle != null ? Number(row.cycle) : activeCycle;
+      if (cycle != null && Number.isFinite(cycle)) generalByCycle[String(cycle)] = Number(row.value);
+    }
+    const records = originalRecords.filter((row: any) => !isGeneralSummaryStore(row.store)).map((row: any) => {
+      const official = row.cycle == null ? null : generalByCycle[String(row.cycle)];
+      return official == null ? row : { ...row, raw: { ...(row.raw || {}), resultadoGeral: official } };
+    });
+    const ranking = (rawIndicator.ranking || []).filter((row: any) => !isGeneralSummaryStore(row.store));
+    const placementRanking = (rawIndicator.placementRanking || []).filter((row: any) => !isGeneralSummaryStore(row.store));
+    const latestKey = String(rawIndicator.latestKey ?? "");
+    const latestGeneral = generalByCycle[latestKey];
+    let current = rawIndicator.current;
+    if (current && latestGeneral != null) {
+      const target = current.target ?? rawIndicator.configuredTarget ?? null;
+      const direction = rawIndicator.direction;
+      const status = target == null ? current.status : (direction === "lower" ? Number(target) - latestGeneral : latestGeneral - Number(target)) >= 0 ? "good" : "bad";
+      current = { ...current, value: latestGeneral, target, status, hasData: true };
+    }
+    return [id, { ...rawIndicator, records, ranking, placementRanking, generalByCycle, current }];
+  }));
+  const stores = (snapshot.stores || []).filter((row: any) => !isGeneralSummaryStore(row.store));
+  return {
+    ...snapshot,
+    indicators,
+    stores,
+    filters: { ...snapshot.filters, stores: stores.map((row: any) => row.store) },
+    alerts: (snapshot.alerts || []).filter((row: any) => !isGeneralSummaryStore(row.store)),
+    meta: { ...snapshot.meta, storeCount: stores.length, recordCount: Object.values(indicators).reduce((sum: number, indicator: any) => sum + (indicator.records?.length || 0), 0) },
+  };
+}
+
 function scopeForUser(snapshot: any, user: { accountType: string; stores: string[] }) {
   if (user.accountType === "admin") return snapshot;
   const allowed = new Set((user.stores || []).map(normalizeStore));
@@ -86,14 +132,15 @@ export async function GET(request: Request) {
     const { snapshot: rawSnapshot, source } = await readSnapshotPreferringDatabase();
     const automaticMedallia = source === "database" ? await loadMedalliaAutomaticSnapshot(getSql()) : null;
     const withAutomaticMedallia = automaticMedallia ? applyMedalliaAutomaticSnapshot(rawSnapshot, automaticMedallia) : rawSnapshot;
+    const withoutGeneralSummaryRows = removeGeneralSummaryRows(withAutomaticMedallia);
     if (source !== "file-fallback") {
       const backlog = await loadBacklog();
       await recordNewlyOverdueOrders(backlog);
     }
     const sql = source === "database" ? getSql() : null;
     const withArruamento = sql
-      ? applyArruamentoPortalToDashboard(withAutomaticMedallia, await listArruamentoPortalSnapshotsIncludingSources(sql, access.user.stores, access.user.accountType === "admin"))
-      : withAutomaticMedallia;
+      ? applyArruamentoPortalToDashboard(withoutGeneralSummaryRows, await listArruamentoPortalSnapshotsIncludingSources(sql, access.user.stores, access.user.accountType === "admin"))
+      : withoutGeneralSummaryRows;
     const withReceiving = sql ? applyReceivingRegisterToDashboard(withArruamento, await listReceivingInvoices(sql)) : withArruamento;
     const overdueEvents = source === "file-fallback" ? [] : await listRetiradaOverdueEvents();
     const snapshot = applyRetiradaOverdueEvents(withReceiving, overdueEvents);
