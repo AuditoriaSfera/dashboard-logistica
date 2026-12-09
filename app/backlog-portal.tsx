@@ -30,7 +30,7 @@ function loadArruamentoScript() {
   if (window.SferaArruamentoMount) return Promise.resolve();
   if (!arruamentoScriptReady) arruamentoScriptReady = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/backlog/arruamento.js?v=7";
+    script.src = "/backlog/arruamento.js?v=8";
     script.onload = () => resolve();
     script.onerror = () => { script.remove(); arruamentoScriptReady = null; reject(new Error("Não foi possível carregar o módulo de Arruamento.")); };
     document.head.appendChild(script);

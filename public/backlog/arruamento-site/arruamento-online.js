@@ -56,12 +56,14 @@
         download(new Blob([X.write(book, { type: 'array', bookType: 'xlsx', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Arruamento_Completo_Sfera.xlsx');
       } catch (error) { status(`Erro na exportação: ${error instanceof Error ? error.message : 'não foi possível gerar o arquivo.'}`); }
     }
-    $('cloudSync')?.addEventListener('click', sync);
-    $('cloudExcel')?.addEventListener('click', exportAll);
-    $('cloudBackup')?.addEventListener('click', () => {
-      const snapshots = [...options.getSnapshots().values()];
-      download(new Blob([JSON.stringify(snapshots, null, 2)], { type: 'application/json' }), 'Backup_Arruamento_Sfera.json');
-    });
+    if (options.isAdmin) {
+      $('cloudSync')?.addEventListener('click', sync);
+      $('cloudExcel')?.addEventListener('click', exportAll);
+      $('cloudBackup')?.addEventListener('click', () => {
+        const snapshots = [...options.getSnapshots().values()];
+        download(new Blob([JSON.stringify(snapshots, null, 2)], { type: 'application/json' }), 'Backup_Arruamento_Sfera.json');
+      });
+    }
     window.addEventListener('online', sync);
     const timer = setInterval(sync, 10000);
     window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
