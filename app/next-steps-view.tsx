@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, BookOpen, Check, Circle, Clock3, ListChecks, Target } from "lucide-react";
+import { indicatorParticipation } from "./indicator-participation";
 
 type Result = { value: number | null; target: number | null; status: "good" | "warning" | "bad" | "unknown"; count: number; hasData?: boolean };
 type Indicator = { id: string; label: string; direction: "higher" | "lower"; configuredTarget?: number | null; current: Result };
@@ -69,6 +70,7 @@ export function NextStepsView({ userId, userName, stores, indicators, period, me
   }, [storageKey]);
 
   const tasks = useMemo(() => stores.flatMap((store) => indicators.map((indicator) => {
+    if (!indicatorParticipation(indicator.id, store.store, store.storeCode)) return null;
     const result = store.indicators[indicator.id];
     if (!result) return null;
     const key = `${store.store}|${period}|${indicator.id}`;
@@ -148,7 +150,7 @@ export function NextStepsView({ userId, userName, stores, indicators, period, me
 
     <section className="panel next-steps-guide">
       <div className="section-title"><div><h2>Como funcionam os indicadores</h2><p>Abra um item para ver o que é medido, a meta e onde os dados são registrados.</p></div><BookOpen size={19} /></div>
-      <div className="indicator-guide-list">{indicators.map((indicator) => {
+      <div className="indicator-guide-list">{indicators.filter((indicator) => stores.some((store) => indicatorParticipation(indicator.id, store.store, store.storeCode))).map((indicator) => {
         const definition = guide[indicator.id] || { measure: "Resultado registrado para este indicador.", calculation: "O valor é consolidado no ciclo ou período selecionado conforme a regra da planilha de premiações.", action: "Consulte os detalhes e siga a rotina definida pela liderança da loja.", source: "Planilha de premiações." };
         const target = indicator.current.target ?? indicator.configuredTarget ?? null;
         return <details className="indicator-guide-item" key={indicator.id}><summary><span><strong>{indicator.label}</strong><small>{targetLabel(indicator, target)}</small></span><ArrowUpRight size={15} /></summary><div className="indicator-guide-content"><p><strong>O que mede</strong>{definition.measure}</p><p><strong>Como é calculado</strong>{definition.calculation}</p><p><strong>Como agir</strong>{definition.action}</p><p><strong>Origem dos dados</strong>{definition.source}</p><button type="button" className="next-step-open" onClick={() => { const store = stores[0]?.store; if (store) onOpenIndicator(indicator.id, store); }}>Abrir indicador <ArrowUpRight size={15} /></button></div></details>;
