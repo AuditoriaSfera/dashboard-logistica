@@ -73,14 +73,20 @@ export function NextStepsView({ userId, userName, stores, indicators, period, me
     if (!result) return null;
     const key = `${store.store}|${period}|${indicator.id}`;
     const hasData = result.hasData ?? (result.count > 0 && result.value != null);
-    if (!hasData || result.status === "unknown") return null;
+    const noData = !hasData || result.status === "unknown";
+    const noDataPriority = noData && (indicator.id === "medallia" || indicator.id === "recebimento");
+    if (noData && !noDataPriority) return null;
+    const taskResult = noDataPriority && indicator.id === "recebimento"
+      ? { ...result, value: 0, target: result.target ?? indicator.configuredTarget ?? 1, status: "bad" as const, hasData: true }
+      : result;
     let kind: "priority" | "waiting" | "range" | "maintain";
-    if (metaHidden && hasData) kind = "range";
+    if (noDataPriority) kind = "priority";
+    else if (metaHidden && hasData) kind = "range";
     else if (pendingSet.has(indicator.id) && hasData) kind = "waiting";
-    else if (result.status === "bad" || result.status === "warning") kind = "priority";
+    else if (taskResult.status === "bad" || taskResult.status === "warning") kind = "priority";
     else kind = "maintain";
-    const gap = result.target == null || result.value == null ? 0 : Math.abs(result.value - result.target) / Math.max(Math.abs(result.target), 0.01);
-    return { key, store, indicator, result, kind, gap, progress: progress[key] || "pending" as Progress };
+    const gap = taskResult.target == null || taskResult.value == null ? 0 : Math.abs(taskResult.value - taskResult.target) / Math.max(Math.abs(taskResult.target), 0.01);
+    return { key, store, indicator, result: taskResult, kind, gap, noDataPriority, progress: progress[key] || "pending" as Progress };
   }).filter((task): task is NonNullable<typeof task> => Boolean(task))).sort((a, b) => {
     const rank = { priority: 0, missing: 1, waiting: 2, range: 2, maintain: 3 };
     return rank[a.kind] - rank[b.kind] || b.gap - a.gap || a.store.store.localeCompare(b.store.store, "pt-BR") || a.indicator.label.localeCompare(b.indicator.label, "pt-BR");
@@ -97,6 +103,10 @@ export function NextStepsView({ userId, userName, stores, indicators, period, me
   const taskDescription = (task: (typeof tasks)[number]) => {
     if (task.kind === "range") return "Este recorte inclui mais de um ciclo. Selecione apenas um ciclo para avaliar a meta.";
     if (task.kind === "waiting") return "O ciclo ainda está no prazo de prorrogação. Acompanhe os registros; a meta será avaliada após o fechamento.";
+    if (task.noDataPriority && task.indicator.id === "medallia") return task.result.count > 0
+      ? "O recorte ainda não tem resultado calculado. Incentive mais clientes a responder à pesquisa para que a experiência da loja possa ser acompanhada."
+      : "Não há respostas registradas neste período. Solicite avaliações e incentive os clientes a responder à pesquisa Medallia.";
+    if (task.noDataPriority && task.indicator.id === "recebimento") return "Nenhuma nota fiscal foi registrada neste período. Sem notas, a loja fica com resultado de 0% e fora da meta de 100%. Registre no menu Recebimento as notas das mercadorias recebidas.";
     const definition = guide[task.indicator.id];
     if (task.kind === "maintain") return "O resultado está dentro da meta. Mantenha esta rotina e acompanhe a próxima atualização.";
     return definition?.action || "Abra os detalhes do indicador para localizar os registros que precisam de atenção.";
@@ -108,7 +118,7 @@ export function NextStepsView({ userId, userName, stores, indicators, period, me
     return <article className={`next-step-card ${task.kind}`} key={task.key}>
       <div className="next-step-card-main">
         <div className="next-step-card-title"><span className={`next-step-state ${task.kind}`}>{statusText}</span><strong>{task.indicator.label}</strong><small>{task.store.store}{task.store.storeCode ? ` · ${task.store.storeCode}` : ""}</small></div>
-        <div className="next-step-metrics"><span><small>Resultado</small><b>{metricValue(task.indicator.id, task.result.value)}</b></span><span><small>Referência</small><b>{task.kind === "waiting" ? "Aguardando fechamento" : task.kind === "range" ? "Selecione um ciclo" : targetLabel(task.indicator, task.result.target)}</b></span></div>
+        <div className="next-step-metrics"><span><small>Resultado</small><b>{task.noDataPriority && task.indicator.id === "medallia" ? task.result.count > 0 ? `${integer.format(task.result.count)} respostas · sem resultado` : "Sem respostas" : metricValue(task.indicator.id, task.result.value)}</b></span><span><small>Referência</small><b>{task.kind === "waiting" ? "Aguardando fechamento" : task.kind === "range" ? "Selecione um ciclo" : targetLabel(task.indicator, task.result.target)}</b></span></div>
         <p>{taskDescription(task)}</p>
       </div>
       <div className="next-step-card-actions"><button className="next-step-open" type="button" onClick={() => onOpenIndicator(task.indicator.id, task.store.store)}>Ver detalhes <ArrowUpRight size={15} /></button>{task.kind !== "waiting" && task.kind !== "range" && <button className={`next-step-progress ${task.progress}`} type="button" onClick={() => changeProgress(task.key, task.progress)} aria-label={`Acompanhamento: ${progressLabel(task.progress)}. Avançar status`} title="Clique para avançar: Pendente → Em andamento → Concluída"><Circle size={14} />{progressLabel(task.progress)}</button>}</div>
