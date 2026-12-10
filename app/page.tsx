@@ -165,6 +165,7 @@ const isMetaStatusHiddenByMaturity = (indicatorId: string) =>
   indicatorId !== "retirada" && indicatorId !== "recebimento";
 const isInformational = (id: string) => INFORMATIONAL_INDICATORS.has(id);
 const isWithdrawal = (id: string) => id === "retirada";
+const countUnit = (id: string) => id === "trilogo" ? "chamados" : "pedidos";
 const trendUnit = (id: string) => COUNT_INDICATORS.has(id) ? "quantidade do total" : "percentual do total (%)";
 const trendTitle = (indicator: Pick<Indicator, "id" | "label">) => `Evolução ${indicator.label} p/${trendUnit(indicator.id)}`;
 const formatValue = (value: number | null, id?: string) => value == null ? "—" : id && COUNT_INDICATORS.has(id) ? integer.format(value) : percent.format(value);
@@ -332,7 +333,9 @@ const sourceGeneralValue = (
   // O Resultado Geral da fonte é o valor oficial do ciclo. A consolidação
   // histórica deve usar esses valores, nunca a média das linhas das lojas.
   const cycleValues = cycles.map((cycle) => Number(indicator.generalByCycle?.[cycle]));
-  return cycleValues.length ? cycleValues.reduce((sum, value) => sum + value, 0) / cycleValues.length : null;
+  if (!cycleValues.length) return null;
+  const total = cycleValues.reduce((sum, value) => sum + value, 0);
+  return COUNT_INDICATORS.has(indicator.id) ? total : total / cycleValues.length;
 };
 const periodOf = (row: RecordItem) => row.cycle != null ? String(row.cycle) : row.date || "";
 const recomputeIndicator = (
@@ -458,7 +461,7 @@ const recomputeIndicator = (
         ? { ...selectedWithdrawal, hasData: true }
         : { ...aggregate, value: ZERO_WHEN_ABSENT.has(indicator.id) ? 0 : null, status: ZERO_WHEN_ABSENT.has(indicator.id) ? statusFor(0, aggregate.target, indicator.direction) : "unknown" as StatusKey, hasData: ZERO_WHEN_ABSENT.has(indicator.id) }
       : hasData
-        ? { ...aggregate, value: null, status: "unknown" as StatusKey, hasData: true }
+        ? { ...aggregate, status: "unknown" as StatusKey, hasData: true }
         : { ...aggregate, value: null, status: "unknown" as StatusKey, hasData: false }
     : generalAggregate;
   return { ...indicator, latestKey, records, current, trend, ranking, placementRanking };
@@ -583,16 +586,18 @@ function RankingAttentionList({ entries, period }: { entries: StoreAttentionEntr
 
 function KpiCard({ indicator, onOpen, storeSelected = false, storeName, hideMetaStatus = false, maturityEnd = null }: { indicator: Indicator; onOpen: () => void; storeSelected?: boolean; storeName?: string; hideMetaStatus?: boolean; maturityEnd?: string | null }) {
   const statusOnly = isWithdrawal(indicator.id);
+  const combinedCount = COUNT_INDICATORS.has(indicator.id) && !storeSelected;
   const participates = indicator.current.participates !== false;
   const hasData = resultHasData(indicator.current);
   return (
     <button className="kpi-card" onClick={onOpen}>
       <span className="kpi-label">{indicator.label}</span>
-      <strong>{!hasData ? formatResult(indicator.current, indicator.id) : hideMetaStatus ? formatResult(indicator.current, indicator.id) : statusOnly ? storeSelected ? STATUS[indicator.current.status].label : "\u00a0" : formatResult(indicator.current, indicator.id)}</strong>
+      <strong>{!hasData ? formatResult(indicator.current, indicator.id) : hideMetaStatus || !statusOnly || !storeSelected ? <>{formatResult(indicator.current, indicator.id)}{combinedCount ? ` ${countUnit(indicator.id)}` : ""}</> : STATUS[indicator.current.status].label}</strong>
       {maturityEnd && <span className="kpi-delta">Apuração até {formatDay(maturityEnd)}</span>}
       {!hasData && participates && <span className="kpi-delta">Sem Resultado neste período</span>}
       {storeName && participates && <StorePlacement indicator={indicator} store={storeName} hideMetaStatus={hideMetaStatus} />}
-      {!hideMetaStatus && hasData && <><span className="kpi-meta">{isInformational(indicator.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(indicator.id, indicator.current.target)}`}</span><span className="kpi-delta">{statusOnly ? "Resultado exibido por loja" : isInformational(indicator.id) ? "Indicador informativo" : deltaText(indicator.current.value, indicator.current.target, indicator.direction, indicator.id)}</span>{(!statusOnly || storeSelected) && <Badge status={indicator.current.status} informational={isInformational(indicator.id)} />}</>}
+      {combinedCount && hasData && <span className="kpi-delta">Soma das lojas no período selecionado</span>}
+      {!hideMetaStatus && hasData && !combinedCount && <><span className="kpi-meta">{isInformational(indicator.id) ? "Sem meta • apenas visualização" : `Meta: ${formatTarget(indicator.id, indicator.current.target)}`}</span><span className="kpi-delta">{statusOnly ? "Resultado exibido por loja" : isInformational(indicator.id) ? "Indicador informativo" : deltaText(indicator.current.value, indicator.current.target, indicator.direction, indicator.id)}</span>{(!statusOnly || storeSelected) && <Badge status={indicator.current.status} informational={isInformational(indicator.id)} />}</>}
       <ChevronRight className="kpi-arrow" size={17} />
     </button>
   );
@@ -1430,6 +1435,7 @@ export default function Home() {
   const storeRow = workingData?.stores.find((item) => item.store === activeStore);
   const hideMetaStatus = cyclesInAnalysisRange(cycle, startDate, endDate) >= 2;
   const chosenHideMetaStatus = chosen ? hideMetaForIndicator(chosen) : hideMetaStatus;
+  const chosenCombinedCount = Boolean(chosen && COUNT_INDICATORS.has(chosen.id) && store.length !== 1);
   const hideFilterStatus = hideMetaStatus || Boolean(indicatorFilter && hidesMetaForMaturity(indicatorFilter));
   useEffect(() => {
     if (hideFilterStatus && statusFilter) setStatusFilter("");
@@ -1527,7 +1533,7 @@ export default function Home() {
               <article><Building2 /><span>Lojas analisadas</span><strong>{workingData.stores.length}</strong></article>
               {hideMetaStatus ? <article><BarChart3 /><span>Ciclos no período</span><strong>{cyclesInAnalysisRange(cycle, startDate, endDate)}</strong></article> : <><article><CircleGauge /><span>Indicadores dentro</span><strong>{good}</strong></article><article><AlertTriangle /><span>Indicadores fora</span><strong>{bad}</strong></article></>}
             </section>
-            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || hidesMetaForMaturity(item.id) || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length > 0} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaForIndicator(item)} maturityEnd={isMaturityPending(item.id) ? indicatorMaturityEndForRange(item.id, cycle, startDate, endDate, item.ranking.map((row) => row.storeCode)) : null} onOpen={() => openIndicator(item.id)} />)}</div></section>
+            <section><div className="section-title"><div><h2>Indicadores principais</h2><p>Resultado do período e dos filtros selecionados.</p></div></div><div className="kpi-grid">{filteredIndicators.filter((item) => hideMetaStatus || hidesMetaForMaturity(item.id) || !statusFilter || item.current.status === statusFilter).map((item) => <KpiCard key={item.id} indicator={item} storeSelected={store.length === 1} storeName={store.length === 1 ? store[0] : undefined} hideMetaStatus={hideMetaForIndicator(item)} maturityEnd={isMaturityPending(item.id) ? indicatorMaturityEndForRange(item.id, cycle, startDate, endDate, item.ranking.map((row) => row.storeCode)) : null} onOpen={() => openIndicator(item.id)} />)}</div></section>
             <section className="two-col overview-evolution">
               <article className={`panel${rotationPulse ? " rotation-pulse" : ""}`}><div className="section-title"><div><h2>{evolutionIndicator ? trendTitle(evolutionIndicator) : "Evolução dos indicadores"}</h2><p>{evolutionIndicator ? `Valores exibidos em ${trendUnit(evolutionIndicator.id)}.` : "Nenhum indicador disponível neste recorte."}</p></div><div className="overview-chart-controls"><span className="rotation-timer">Troca após 10s</span>{evolutionIndicators.length > 1 && <div className="rotation-dots" aria-label="Navegação da evolução dos indicadores"><button type="button" aria-label="Indicador anterior" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((current) => current - 1); }}>‹</button><span>{evolutionPosition + 1} / {evolutionIndicators.length}</span><button type="button" aria-label="Próximo indicador" onClick={() => { lastOverviewInteraction.current = Date.now(); setOverviewRotation((current) => current + 1); }}>›</button></div>}</div></div>{evolutionIndicator && <Trend key={evolutionIndicator.id} indicator={evolutionIndicator} selectedCycle={cycle} hideMetaStatus={hideMetaForIndicator(evolutionIndicator)} />}</article>
             </section>
@@ -1535,10 +1541,10 @@ export default function Home() {
           </>}
 
           {view === "indicator" && chosen && <>
-            <section className="page-head"><div><span className="eyebrow">Indicador</span><h1>{chosen.label}</h1><p>{chosen.current.participates === false ? "Indicador não aplicável à loja selecionada." : chosenHideMetaStatus ? "Resultado consolidado do período selecionado." : "Meta, evolução, ranking e registros normalizados."}</p></div><div className="page-head-actions"><button className="refresh" type="button" onClick={() => exportIndicatorExcel(chosen, { cycle, startDate, endDate, stores: store, status: chosenHideMetaStatus ? "" : statusFilter }, data.source.fileName)}><Download size={16} />Exportar Excel</button>{!chosenHideMetaStatus && chosen.current.participates !== false && (!isWithdrawal(chosen.id) || store.length > 0) && <Badge status={chosen.current.status} informational={isInformational(chosen.id)} />}</div></section>
+            <section className="page-head"><div><span className="eyebrow">Indicador</span><h1>{chosen.label}</h1><p>{chosen.current.participates === false ? "Indicador não aplicável à loja selecionada." : chosenCombinedCount ? "Total somado das lojas no período selecionado; a meta continua sendo avaliada por loja." : chosenHideMetaStatus ? "Resultado consolidado do período selecionado." : "Meta, evolução, ranking e registros normalizados."}</p></div><div className="page-head-actions"><button className="refresh" type="button" onClick={() => exportIndicatorExcel(chosen, { cycle, startDate, endDate, stores: store, status: chosenHideMetaStatus ? "" : statusFilter }, data.source.fileName)}><Download size={16} />Exportar Excel</button>{!chosenHideMetaStatus && !chosenCombinedCount && chosen.current.participates !== false && (!isWithdrawal(chosen.id) || store.length > 0) && <Badge status={chosen.current.status} informational={isInformational(chosen.id)} />}</div></section>
             {chosen.current.participates === false
               ? <section className="summary-grid"><article><span>Participação</span><strong>Não participa</strong></article></section>
-              : <section className={`summary-grid ${chosenHideMetaStatus ? "" : "three"}`}><article><span>{chosenHideMetaStatus ? "Resultado do período" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{!resultHasData(chosen.current) ? <ResultValue result={chosen.current} id={chosen.id} /> : isWithdrawal(chosen.id) && !chosenHideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!chosenHideMetaStatus && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{!resultHasData(chosen.current) ? "Sem Resultado" : isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>}
+              : <section className={`summary-grid ${chosenHideMetaStatus || chosenCombinedCount ? "" : "three"}`}><article><span>{chosenHideMetaStatus ? "Resultado do período" : chosenCombinedCount ? store.length > 1 ? "Total das lojas selecionadas" : "Resultado geral" : isWithdrawal(chosen.id) ? "Situação" : "Resultado geral"}</span><strong>{!resultHasData(chosen.current) ? <ResultValue result={chosen.current} id={chosen.id} /> : chosenCombinedCount ? <><ResultValue result={chosen.current} id={chosen.id} /> {countUnit(chosen.id)}</> : isWithdrawal(chosen.id) && !chosenHideMetaStatus ? store.length === 1 ? <><ResultValue result={chosen.current} id={chosen.id} /> pedidos em atraso</> : "\u00a0" : <ResultValue result={chosen.current} id={chosen.id} />}</strong></article>{!chosenHideMetaStatus && !chosenCombinedCount && <><article><span>Meta</span><strong>{isInformational(chosen.id) ? "Apenas visualização" : formatTarget(chosen.id, chosen.current.target)}</strong></article><article><span>{isWithdrawal(chosen.id) ? "Apuração" : "Diferença"}</span><strong>{!resultHasData(chosen.current) ? "Sem Resultado" : isWithdrawal(chosen.id) ? chosen.label : isInformational(chosen.id) ? "Não se aplica" : deltaText(chosen.current.value, chosen.current.target, chosen.direction, chosen.id)}</strong></article></>}</section>}
               {chosen.current.participates === false
                 ? <section className="panel no-indicator-data" role="status"><strong>{store.length ? `${store.join(", ")} não participa deste indicador.` : "A loja não participa deste indicador."}</strong><p>Este indicador e sua meta não se aplicam a esta loja.</p></section>
                 : !resultHasData(chosen.current)
