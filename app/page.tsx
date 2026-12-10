@@ -165,7 +165,7 @@ const isMetaStatusHiddenByMaturity = (indicatorId: string) =>
   indicatorId !== "retirada" && indicatorId !== "recebimento";
 const isInformational = (id: string) => INFORMATIONAL_INDICATORS.has(id);
 const isWithdrawal = (id: string) => id === "retirada";
-const countUnit = (id: string) => id === "trilogo" ? "chamados" : "dias com atraso";
+const countUnit = (id: string) => id === "trilogo" ? "chamados" : "";
 const trendUnit = (id: string) => COUNT_INDICATORS.has(id) ? "quantidade do total" : "percentual do total (%)";
 const trendTitle = (indicator: Pick<Indicator, "id" | "label">) => `Evolução ${indicator.label} p/${trendUnit(indicator.id)}`;
 const formatValue = (value: number | null, id?: string) => value == null ? "—" : id && COUNT_INDICATORS.has(id) ? integer.format(value) : percent.format(value);
