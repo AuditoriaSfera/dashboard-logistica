@@ -196,6 +196,8 @@ button:focus-visible, select:focus-visible { outline: 3px solid #9eb0f0; outline
 .store-result-target { position: absolute; top: -4px; height: 24px; width: 3px; border: 1px solid white; border-radius: 3px; background: #263247; transform: translateX(-50%); box-shadow: 0 0 0 1px rgb(38 50 71 / 12%); }
 .store-result-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
 .store-result-note { margin: -9px 0 0; color: var(--muted); font-size: 10px; }
+.rotation-store-metrics .receiving-value > span { color: var(--ink); font-size: inherit; font-weight: 800; line-height: 1.15; }
+.rotation-store-metrics .receiving-value small { color: var(--muted); font-size: 10px; font-weight: 500; line-height: 1.2; }
 .alert-list button, .ranking button { display: flex; align-items: center; gap: 8px; min-height: 48px; border: 0; border-bottom: 1px solid #edf0f4; background: transparent; text-align: left; cursor: pointer; padding: 8px 4px; }
 .receiving-ranking button { min-height: 62px; }
 .receiving-ranking .store-name { min-width: 145px; }
