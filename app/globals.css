@@ -179,6 +179,23 @@ button:focus-visible, select:focus-visible { outline: 3px solid #9eb0f0; outline
 .indicator-detail-table td strong { font-size: 13px; }
 .chart-scroll { overflow-x: auto; padding-bottom: 6px; }
 .chart-scroll .chart-inner { min-width: 980px; height: 340px; }
+.store-result-panel { display: grid; gap: 18px; padding: 22px 24px; }
+.store-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.store-result-heading h2 { margin: 0; font-size: 16px; }
+.store-result-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.store-result-values { display: flex; flex-wrap: wrap; gap: 34px; }
+.store-result-values > div { display: grid; gap: 4px; }
+.store-result-values span { color: var(--muted); font-size: 11px; }
+.store-result-values strong { font-size: 26px; letter-spacing: -.025em; }
+.store-result-scale { display: grid; gap: 7px; }
+.store-result-track { position: relative; height: 16px; overflow: visible; border-radius: 99px; background: #edf0f5; }
+.store-result-fill { display: block; height: 100%; border-radius: inherit; background: #5570d8; }
+.store-result-panel.good .store-result-fill { background: #258360; }
+.store-result-panel.bad .store-result-fill { background: #ca5148; }
+.store-result-panel.warning .store-result-fill { background: #cf8b27; }
+.store-result-target { position: absolute; top: -4px; height: 24px; width: 3px; border: 1px solid white; border-radius: 3px; background: #263247; transform: translateX(-50%); box-shadow: 0 0 0 1px rgb(38 50 71 / 12%); }
+.store-result-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
+.store-result-note { margin: -9px 0 0; color: var(--muted); font-size: 10px; }
 .alert-list button, .ranking button { display: flex; align-items: center; gap: 8px; min-height: 48px; border: 0; border-bottom: 1px solid #edf0f4; background: transparent; text-align: left; cursor: pointer; padding: 8px 4px; }
 .receiving-ranking button { min-height: 62px; }
 .receiving-ranking .store-name { min-width: 145px; }
