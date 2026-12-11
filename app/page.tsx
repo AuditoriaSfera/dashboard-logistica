@@ -71,7 +71,7 @@ type OrderRecord = {
   date: string | null;
   canceled?: boolean;
 };
-type AuditEvent = { id: string; createdAt: string; actorName?: string | null; actorEmail?: string | null; action: string; entityType?: string | null; entityId?: string | null; metadata: Record<string, unknown> };
+type AuditEvent = { id: string; createdAt: string; actorUserId?: string | null; actorName?: string | null; actorEmail?: string | null; action: string; entityType?: string | null; entityId?: string | null; metadata: Record<string, unknown> };
 
 const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 2 });
 // Contagens de pedidos/itens são sempre inteiras; a média diária continua
@@ -190,47 +190,19 @@ const dateOnly = (value: unknown) => {
   const br = text.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   return br ? `${br[3]}-${br[2]}-${br[1]}` : null;
 };
-const auditActionLabel: Record<string, string> = {
-  "session-start": "Entrou no dashboard", "session-end": "Saiu do dashboard",
-  "view-open": "Entrou no menu", "view-close": "Saiu do menu", "orders-import": "Importou pedidos", "arruamento-import": "Importou arruamento",
-  "dashboard-import": "Importou dashboard", "dashboard-refresh": "Atualizou dashboard",
-  "retirada-overdue-include": "Reativou pedido na Retirada", "retirada-overdue-exclude": "Excluiu atraso do indicador Retirada",
-};
-const auditEntityLabel: Record<string, string> = {
-  session: "Acesso ao dashboard", "dashboard-view": "Menu/indicador", orders: "Pedidos", "arruamento-workbook": "Planilha de arruamento", dashboard: "Dashboard",
-  "retirada-overdue-event": "Pedido atrasado da Retirada",
-};
-const auditViewLabel = (view: string, indicatorId: string, indicators: Array<{ id: string; label: string }>) => {
-  if (view === "indicator") return indicators.find((item) => item.id === indicatorId)?.label || "Indicador";
-  if (view === "store") return "Visão 360° por loja";
-  return ({ overview: "Visão Geral", "next-steps": "Próximos passos", stores: "360° Por Loja", ranking: "Ranking", performance: "Pedidos", recurrence: "Recorrência", quality: "Qualidade dos dados", cadastro: "Usuários", profile: "Meu perfil", settings: "Configurações", audit: "Auditoria", history: "Histórico" } as Record<string, string>)[view] || view;
-};
-function auditDetails(event: AuditEvent) {
-  const metadata = event.metadata || {};
-  const parts: string[] = [];
-  if (event.action === "view-open") parts.push(`Menu/indicador: ${String(metadata.view || "não informado")}`);
-  if (event.action === "view-close") parts.push(`Menu/indicador: ${String(metadata.view || "não informado")}`);
-  if (event.action === "session-start") parts.push("Login realizado");
-  if (event.action === "session-end") parts.push("Logout registrado");
-  if (metadata.fileName) parts.push(`Arquivo: ${String(metadata.fileName)}`);
-  if (metadata.store) parts.push(`Loja: ${String(metadata.store)}`);
-  if (metadata.cycle) parts.push(`Ciclo: ${String(metadata.cycle)}`);
-  if (metadata.imported != null) parts.push(`Novos: ${String(metadata.imported)}`);
-  if (metadata.ignoredDuplicates != null) parts.push(`Duplicados ignorados: ${String(metadata.ignoredDuplicates)}`);
-  if (metadata.orderCode) parts.push(`Pedido: ${String(metadata.orderCode)}`);
-  if (typeof metadata.countsInIndicator === "boolean") parts.push(metadata.countsInIndicator ? "Incluído no indicador" : "Atrasado, fora do indicador");
-  if (metadata.reason) parts.push(`Motivo: ${String(metadata.reason)}`);
-  if (metadata.replacedHistory) parts.push("Histórico anterior substituído");
-  if (metadata.durationSeconds != null) {
-    const seconds = Math.max(0, Number(metadata.durationSeconds));
-    parts.push(`Duração: ${seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}min` : `${Math.floor(seconds / 60)}min`}`);
-  }
-  return parts.join(" · ") || "Atividade registrada";
-}
-function auditDuration(seconds: number) {
-  const value = Math.max(0, Math.round(seconds));
-  if (value < 60) return `${value}s`;
-  return `${Math.floor(value / 60)}min${value % 60 ? ` ${value % 60}s` : ""}`;
+function timeSinceLogin(value: string | null) {
+  if (!value) return "Sem registro no histórico";
+  const minutes = Math.floor(Math.max(0, Date.now() - new Date(value).getTime()) / 60_000);
+  if (minutes < 1) return "Agora";
+  if (minutes < 60) return `Há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Há ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `Há ${days} ${days === 1 ? "dia" : "dias"}`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `Há ${months} ${months === 1 ? "mês" : "meses"}`;
+  const years = Math.floor(months / 12);
+  return `Há ${years} ${years === 1 ? "ano" : "anos"}`;
 }
 const platformPeriodLabel = (indicator: Indicator, selectedCycle: string) => {
   if (indicator.id !== "plataforma-logistica" || !indicator.records.length) return null;
@@ -1084,16 +1056,34 @@ function OrderRecurrenceView({ data, records, loading, error, selectedStore, cyc
   </>;
 }
 
-function AuditView({ events, loading, error, onReload }: { events: AuditEvent[]; loading: boolean; error: string; onReload: () => void }) {
-  const visibleEvents = events.filter((event) => event.action !== "session-heartbeat");
-  const sessions = visibleEvents.filter((event) => event.action === "session-start");
-  const views = visibleEvents.filter((event) => event.action === "view-open");
-  const menuTime = visibleEvents.filter((event) => event.action === "view-close").reduce((total, event) => total + Number(event.metadata?.durationSeconds || 0), 0);
+function AuditView({ events, users, loading, error, onReload }: { events: AuditEvent[]; users: AccessUser[]; loading: boolean; error: string; onReload: () => void }) {
+  const latestByUser = new Map<string, string>();
+  for (const event of events) {
+    if (event.action !== "session-start") continue;
+    if (event.actorUserId) latestByUser.set(`id:${event.actorUserId}`, event.createdAt);
+    if (event.actorEmail) latestByUser.set(`email:${event.actorEmail.toLowerCase()}`, event.createdAt);
+  }
+  const people = users.map((user) => ({
+    ...user,
+    lastLogin: latestByUser.get(`id:${user.id}`) || latestByUser.get(`email:${user.email.toLowerCase()}`) || null,
+  })).sort((a, b) => {
+    if (!a.lastLogin && b.lastLogin) return -1;
+    if (a.lastLogin && !b.lastLogin) return 1;
+    if (!a.lastLogin || !b.lastLogin) return a.name.localeCompare(b.name, "pt-BR");
+    return new Date(a.lastLogin).getTime() - new Date(b.lastLogin).getTime();
+  });
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const recentCount = people.filter((user) => user.lastLogin && new Date(user.lastLogin).getTime() >= cutoff).length;
+  const inactiveCount = people.filter((user) => !user.lastLogin || new Date(user.lastLogin).getTime() < cutoff).length;
+  const noRecordCount = people.filter((user) => !user.lastLogin).length;
+  const statusLabel = (user: AccessUser) => !user.active || user.status === "inactive" ? "Inativo"
+    : user.status === "pending" ? "Aguardando aprovação" : user.status === "rejected" ? "Recusado"
+    : user.accountType === "admin" ? "Administrador" : "Ativo";
   return <>
-    <section className="page-head"><div><span className="eyebrow">Governança</span><h1>Auditoria de atividades</h1><p>Registro das alterações relevantes feitas no dashboard e no banco.</p></div><button className="refresh" type="button" onClick={onReload} disabled={loading}><RefreshCw className={loading ? "spin" : ""} size={16} />{loading ? "Atualizando…" : "Atualizar auditoria"}</button></section>
+    <section className="page-head"><div><span className="eyebrow">Governança</span><h1>Auditoria de acessos</h1><p>Último login de cada usuário e tempo desde o último acesso.</p></div><button className="refresh" type="button" onClick={onReload} disabled={loading}><RefreshCw className={loading ? "spin" : ""} size={16} />{loading ? "Atualizando…" : "Atualizar auditoria"}</button></section>
     {error && <p className="error-text" role="alert">{error}</p>}
-    <section className="summary-grid three audit-summary"><article><span>Entradas registradas</span><strong>{sessions.length}</strong><small>Login/sessão iniciada</small></article><article><span>Menus consultados</span><strong>{views.length}</strong><small>Entradas em menus</small></article><article><span>Tempo registrado em menus</span><strong>{auditDuration(menuTime)}</strong><small>Somente ao sair de cada menu</small></article></section>
-    <section className="panel audit-panel"><div className="section-title"><div><h2>Últimas atividades</h2><p>Somente administradores visualizam esta área.</p></div><span className="table-hint">{visibleEvents.length} eventos</span></div>{loading ? <p className="muted">Carregando registros…</p> : !visibleEvents.length ? <p className="muted">Nenhum evento registrado ainda.</p> : <div className="table-wrap"><table className="audit-table"><thead><tr><th>Data e hora</th><th>Usuário</th><th>Ação</th><th>O que foi acessado</th><th>Resumo</th></tr></thead><tbody>{visibleEvents.map((event) => <tr key={event.id}><td>{shortDate.format(new Date(event.createdAt))}</td><td><strong>{event.actorName || "Sistema"}</strong><small>{event.actorEmail || "—"}</small></td><td><span className="audit-action">{auditActionLabel[event.action] || event.action}</span></td><td>{auditEntityLabel[event.entityType || ""] || "Atividade"}</td><td>{auditDetails(event)}</td></tr>)}</tbody></table></div>}</section>
+    <section className="summary-grid three audit-summary"><article><span>Entraram nos últimos 30 dias</span><strong>{recentCount}</strong><small>Usuários com login recente</small></article><article><span>30 dias ou mais sem entrar</span><strong>{inactiveCount}</strong><small>Inclui contas sem login registrado</small></article><article><span>Sem registro de login</span><strong>{noRecordCount}</strong><small>Histórico disponível a partir da ativação da auditoria</small></article></section>
+    <section className="panel audit-panel"><div className="section-title"><div><h2>Acessos por usuário</h2><p>A lista prioriza quem está há mais tempo sem entrar. Somente administradores visualizam esta área.</p></div><span className="table-hint">{people.length} usuários</span></div>{loading ? <p className="muted">Carregando acessos…</p> : !people.length ? <p className="muted">Nenhum usuário cadastrado.</p> : <div className="table-wrap"><table className="audit-table"><thead><tr><th>Usuário</th><th>Perfil / status</th><th>Último login</th><th>Tempo sem entrar</th></tr></thead><tbody>{people.map((user) => <tr key={user.id}><td><strong>{user.name}</strong><small>{user.email}</small></td><td>{statusLabel(user)}</td><td>{user.lastLogin ? shortDate.format(new Date(user.lastLogin)) : "—"}</td><td><span className={`audit-action ${user.lastLogin && Date.now() - new Date(user.lastLogin).getTime() >= 30 * 24 * 60 * 60 * 1000 ? "stale" : ""}`}>{timeSinceLogin(user.lastLogin)}</span></td></tr>)}</tbody></table></div>}</section>
   </>;
 }
 
@@ -1110,6 +1100,7 @@ export default function Home() {
   const [recurrenceLoading, setRecurrenceLoading] = useState(false);
   const [recurrenceError, setRecurrenceError] = useState("");
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditUsers, setAuditUsers] = useState<AccessUser[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState("");
   const [importHistory, setImportHistory] = useState<ImportHistoryEntry[]>([]);
@@ -1270,10 +1261,14 @@ export default function Home() {
     if (currentUser?.accountType !== "admin") return;
     setAuditLoading(true); setAuditError("");
     try {
-      const response = await fetch("/api/audit?limit=200", { cache: "no-store" });
-      const body = await response.json() as { events?: AuditEvent[]; error?: string };
-      if (!response.ok) throw new Error(body.error || "Não foi possível carregar a auditoria.");
+      const [auditResponse, userResponse] = await Promise.all([
+        fetch("/api/audit?view=logins", { cache: "no-store" }),
+        authRequest<{ users?: AccessUser[] }>(undefined, "users"),
+      ]);
+      const body = await auditResponse.json() as { events?: AuditEvent[]; error?: string };
+      if (!auditResponse.ok) throw new Error(body.error || "Não foi possível carregar a auditoria.");
       setAuditEvents(Array.isArray(body.events) ? body.events : []);
+      setAuditUsers(Array.isArray(userResponse.users) ? userResponse.users : []);
     } catch (caught) { setAuditError(caught instanceof Error ? caught.message : "Falha ao carregar a auditoria."); }
     finally { setAuditLoading(false); }
   }, [currentUser?.accountType]);
@@ -1587,7 +1582,7 @@ export default function Home() {
 
           {view === "quality" && <><section className="page-head"><div><span className="eyebrow">Governança</span><h1>Qualidade dos Dados</h1><p>Diagnóstico claro da fonte: o que está errado, onde está, impacto, correção e status.</p></div><span className="data-chip">Fonte: {data.source.fileName}</span></section><section className="summary-grid four"><article><span>Críticos</span><strong>{visibleQualitySummary.critical || 0}</strong><small>Impedem cálculo confiável</small></article><article><span>Altos</span><strong>{visibleQualitySummary.high || 0}</strong><small>Podem distorcer resultados</small></article><article><span>Médios</span><strong>{visibleQualitySummary.medium || 0}</strong><small>Exigem correção planejada</small></article><article><span>Em aberto</span><strong>{visibleQualityIssues.filter((item) => item.status !== "resolved").length}</strong><small>Problemas ainda não resolvidos</small></article></section><section className="panel quality-source"><div className="section-title"><div><h2>Origem analisada</h2><p>Abas encontradas no último processamento.</p></div><span className="table-hint">{visibleQualitySheets.length} abas</span></div><div className="quality-sheet-list">{visibleQualitySheets.map((sheet) => <span key={sheet}>{sheet}</span>)}</div></section><section className="panel quality-issues"><div className="section-title"><div><h2>Diagnóstico dos problemas</h2><p>Cada ocorrência informa o local, impacto, correção sugerida e status.</p></div><span className="table-hint">{visibleQualityIssues.length} ocorrências</span></div>{visibleQualityIssues.length ? <div className="quality-issue-list">{visibleQualityIssues.slice(0, 200).map((item, index) => <article className="quality-issue" key={`${item.code}-${item.message}-${index}`}><div className="quality-issue-head"><span className={`severity ${item.severity}`}>{item.severity}</span><span className={`quality-status ${item.status === "resolved" ? "resolved" : "open"}`}>{item.status === "resolved" ? "Resolvido" : "Em aberto"}</span><strong>{item.message}</strong></div><dl><div><dt>Problema</dt><dd>{item.code}</dd></div><div><dt>Aba / origem</dt><dd>{item.sourceSheet || (item.indicator ? data.indicators[item.indicator]?.label : "Planilha / estrutura")}</dd></div><div><dt>Impacto</dt><dd>{item.impact || "Pode afetar a confiabilidade do recorte."}</dd></div><div><dt>Como resolver</dt><dd>{item.resolution || "Verificar o registro na planilha e importar novamente."}</dd></div>{item.store && <div><dt>Loja afetada</dt><dd>{item.store}</dd></div>}</dl>{item.duplicateRecords?.length ? <div className="quality-evidence"><h4>Registros encontrados</h4><div className="table-wrap"><table><thead><tr><th>Linha</th><th>Loja</th><th>Ciclo</th><th>Data</th><th>Valor</th></tr></thead><tbody>{item.duplicateRecords.map((record, recordIndex) => <tr key={recordIndex}><td>{record.line || "—"}</td><td>{record.store || "—"}</td><td>{record.cycle || "—"}</td><td>{formatDay(record.date) || "—"}</td><td>{record.value == null ? "—" : formatValue(record.value, item.indicator)}</td></tr>)}</tbody></table></div></div> : null}</article>)}</div> : <div className="quality-empty"><strong>Nenhum problema identificado</strong><p>A última leitura não encontrou inconsistências registradas.</p></div>}</section></>}
 
-          {view === "audit" && currentUser.accountType === "admin" && <AuditView events={auditEvents} loading={auditLoading} error={auditError} onReload={() => void loadAudit()} />}
+          {view === "audit" && currentUser.accountType === "admin" && <AuditView events={auditEvents} users={auditUsers} loading={auditLoading} error={auditError} onReload={() => void loadAudit()} />}
 
           {view === "history" && currentUser.accountType === "admin" && <ImportHistoryView imports={importHistory} loading={importHistoryLoading} error={importHistoryError} warning={importHistoryWarning} onReload={() => void loadImportHistory()} />}
 

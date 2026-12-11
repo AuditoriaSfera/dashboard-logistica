@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "../../../server/auth.mjs";
-import { databaseConfigured, getSql, loadAuditEvents, logAuditEvent } from "../../../server/db.mjs";
+import { databaseConfigured, getSql, loadAuditEvents, loadLatestLoginEvents, logAuditEvent } from "../../../server/db.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,8 +11,11 @@ export async function GET(request: Request) {
   if (access.user.accountType !== "admin") return NextResponse.json({ error: "Somente administradores podem consultar a auditoria." }, { status: 403 });
   if (!databaseConfigured()) return NextResponse.json({ events: [], warning: "A auditoria exige o banco de dados configurado." });
   try {
-    const limit = new URL(request.url).searchParams.get("limit") || "200";
-    return NextResponse.json({ events: await loadAuditEvents(getSql(), Number(limit)) }, { headers: { "cache-control": "no-store" } });
+    const params = new URL(request.url).searchParams;
+    const events = params.get("view") === "logins"
+      ? await loadLatestLoginEvents(getSql())
+      : await loadAuditEvents(getSql(), Number(params.get("limit") || "200"));
+    return NextResponse.json({ events }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Não foi possível carregar a auditoria." }, { status: 503 });
   }

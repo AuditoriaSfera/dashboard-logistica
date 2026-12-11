@@ -508,6 +508,25 @@ export async function loadAuditEvents(sql, limit = 200) {
   }));
 }
 
+export async function loadLatestLoginEvents(sql) {
+  await ensureSchema(sql);
+  const rows = await sql`
+    select * from (
+      select distinct on (actor_user_id)
+        id, created_at, actor_user_id, actor_name, actor_email, action, entity_type, entity_id, metadata
+      from public.audit_events
+      where action = 'session-start' and actor_user_id is not null
+      order by actor_user_id, created_at desc
+    ) latest
+    order by created_at desc`;
+  return rows.map((row) => ({
+    id: String(row.id), createdAt: row.created_at?.toISOString?.() ?? String(row.created_at),
+    actorUserId: row.actor_user_id, actorName: row.actor_name, actorEmail: row.actor_email,
+    action: row.action, entityType: row.entity_type, entityId: row.entity_id,
+    metadata: row.metadata || {},
+  }));
+}
+
 /** Grava o resultado completo de um refresh/importação (snapshot + resumo + registros detalhados). */
 export async function syncDashboardToDatabase(sql, snapshot) {
   await saveSnapshotToDatabase(sql, { snapshot, orders: snapshot.orders });
