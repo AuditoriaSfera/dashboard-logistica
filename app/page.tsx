@@ -190,6 +190,11 @@ const dateOnly = (value: unknown) => {
   const br = text.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   return br ? `${br[3]}-${br[2]}-${br[1]}` : null;
 };
+const auditViewLabel = (view: string, indicatorId: string, indicators: Array<{ id: string; label: string }>) => {
+  if (view === "indicator") return indicators.find((item) => item.id === indicatorId)?.label || "Indicador";
+  if (view === "store") return "Visão 360° por loja";
+  return ({ overview: "Visão Geral", "next-steps": "Próximos passos", stores: "360° Por Loja", ranking: "Ranking", performance: "Pedidos", recurrence: "Recorrência", quality: "Qualidade dos dados", cadastro: "Usuários", profile: "Meu perfil", settings: "Configurações", audit: "Auditoria", history: "Histórico" } as Record<string, string>)[view] || view;
+};
 function timeSinceLogin(value: string | null) {
   if (!value) return "Sem registro no histórico";
   const minutes = Math.floor(Math.max(0, Date.now() - new Date(value).getTime()) / 60_000);
