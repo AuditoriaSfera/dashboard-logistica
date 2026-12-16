@@ -27,6 +27,7 @@ const projectRoot = fs.existsSync(path.join(moduleDirectory, "..", "config", "me
 const projectFile = (...segments) => path.join(projectRoot, ...segments);
 
 const metricConfig = JSON.parse(fs.readFileSync(projectFile("config", "metrics.json"), "utf8"));
+const cycleConfig = JSON.parse(fs.readFileSync(projectFile("config", "cycles.json"), "utf8"));
 let ordersMemo = null;
 const ZERO_WHEN_ABSENT = new Set(["retirada", "trilogo"]);
 export const INDICATORS = Object.entries(metricConfig).map(([id, config]) => ({
@@ -88,8 +89,22 @@ const excelDate = (value) => {
     const d = XLSX.SSF.parse_date_code(value);
     if (d) return new Date(Date.UTC(d.y, d.m - 1, d.d)).toISOString();
   }
+  const brazilianDate = String(value).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (brazilianDate) {
+    const [, day, month, year] = brazilianDate.map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) return date.toISOString();
+    return null;
+  }
   const parsed = new Date(value);
   return Number.isNaN(parsed.valueOf()) ? null : parsed.toISOString();
+};
+
+const cycleForDate = (date) => {
+  const day = excelDate(date)?.slice(0, 10);
+  if (!day) return null;
+  const match = Object.entries(cycleConfig).find(([, period]) => period.start <= day && day <= period.end);
+  return match ? Number(match[0]) : null;
 };
 
 const storeParts = (value, explicitCode) => {
@@ -349,7 +364,59 @@ function parseRetirada(rows, indicator) {
   });
 }
 
+function parseDailyOrderTotals(rows, indicator, resultColumn) {
+  const result = [];
+  for (let headerRow = 0; headerRow < rows.length - 2; headerRow += 1) {
+    const labels = rows[headerRow] ?? [];
+    const storeColumn = labels.findIndex((value) => normalizeText(value) === "loja");
+    if (storeColumn < 0) continue;
+    const metricLabels = rows[headerRow + 1] ?? [];
+    const normalizedMetrics = metricLabels.map(normalizeText);
+    if (!normalizedMetrics.includes("captados")) continue;
+    const codeColumn = labels.findIndex((value, index) => index > storeColumn && normalizeText(value).includes("codigo"));
+    const firstMetricColumn = codeColumn >= 0 ? codeColumn + 1 : storeColumn + 1;
+    const dailyColumns = [];
+    let activeDate = null;
+    for (let column = firstMetricColumn; column < Math.max(labels.length, metricLabels.length); column += 1) {
+      const headerDate = excelDate(labels[column]);
+      if (headerDate) activeDate = headerDate;
+      if (normalizedMetrics[column] !== "captados" || !activeDate) continue;
+      const expectedResult = resultColumn === "faturados" ? "faturados" : "cancelados";
+      if (!normalizedMetrics[column + 1]?.includes(expectedResult)) continue;
+      dailyColumns.push({ date: activeDate, captured: column, result: column + 1 });
+    }
+    if (!dailyColumns.length) continue;
+
+    for (let rowIndex = headerRow + 2; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex] ?? [];
+      const storeCell = row[storeColumn];
+      const explicitCode = codeColumn >= 0 && /^\d{4,6}$/.test(String(row[codeColumn] ?? "").trim()) ? row[codeColumn] : null;
+      if (!storeCell || isGeneralSummaryStore(storeCell) || /^(total|media)/i.test(String(storeCell).trim())) break;
+      const store = storeParts(storeCell, explicitCode);
+      if (!store.code || !/^\d{4,6}$/.test(String(store.code).trim())) break;
+      for (const day of dailyColumns) {
+        const captured = number(row[day.captured]) ?? 0;
+        const resultCount = number(row[day.result]) ?? 0;
+        if (captured <= 0) continue;
+        const value = resultCount / captured;
+        const cycle = cycleForDate(day.date);
+        const cyclePeriod = cycle == null ? null : cycleConfig[String(cycle)];
+        result.push(record(indicator, {
+          storeCode: store.code, store: store.name, cycle, date: day.date,
+          periodStart: cyclePeriod?.start ? `${cyclePeriod.start}T00:00:00.000Z` : null,
+          periodEnd: cyclePeriod?.end ? `${cyclePeriod.end}T00:00:00.000Z` : null,
+          value, unit: "percent", numerator: resultCount, denominator: captured, volume: captured,
+          sourceRow: rowIndex + 1,
+          raw: { captured, [resultColumn]: resultCount, dailyDate: day.date, sourceFormat: "tabela_diaria_por_loja" },
+        }));
+      }
+    }
+  }
+  return result;
+}
+
 function parseCancellation(rows, indicator) {
+  const daily = parseDailyOrderTotals(rows, indicator, "cancelados");
   const result = [];
   for (let h = 0; h < rows.length - 2; h += 1) {
     const headerText = normalizeText(rows[h].filter(Boolean).join(" "));
@@ -381,7 +448,8 @@ function parseCancellation(rows, indicator) {
       }));
     }
   }
-  return result;
+  const dailySourceRows = new Set(daily.map((item) => item.sourceRow));
+  return [...result.filter((item) => !dailySourceRows.has(item.sourceRow)), ...daily];
 }
 
 function parseTrilogo(rows, indicator) {
@@ -434,6 +502,7 @@ function parseQuebra(rows, indicator) {
 }
 
 function parseSaldo(rows, indicator) {
+  const daily = parseDailyOrderTotals(rows, indicator, "faturados");
   const result = [];
   for (let h = 0; h < rows.length - 2; h += 1) {
     const text = normalizeText(rows[h].filter(Boolean).join(" "));
@@ -461,7 +530,8 @@ function parseSaldo(rows, indicator) {
       }));
     }
   }
-  return result;
+  const dailySourceRows = new Set(daily.map((item) => item.sourceRow));
+  return [...result.filter((item) => !dailySourceRows.has(item.sourceRow)), ...daily];
 }
 
 function parseGeneric(rows, indicator) {
