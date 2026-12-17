@@ -1,6 +1,7 @@
 (function () {
   let root = null;
   let state = { canImport: false, orderType: "address", base: { rows: [], stores: {} }, directory: {} };
+  let supervisorOrderType = "address";
   let contacts = {};
   let contactsLoaded = false;
   let contactsLoading = false;
@@ -52,11 +53,14 @@
   }
 
   function selectedImportAt() {
-    return state.base.importsByType?.[state.orderType]?.importedAt || state.base.importedAt;
+    const importsByType = state.base.importsByType;
+    return importsByType
+      ? importsByType[supervisorOrderType]?.importedAt || ""
+      : state.base.importedAt;
   }
 
   function selectedModality() {
-    return state.orderType === "address" ? "Entrega" : state.orderType === "pickup" ? "Retirada" : state.orderType === "omni" ? "Omnichannel" : "Todos os tipos";
+    return supervisorOrderType === "pickup" ? "Retirada" : "Entrega";
   }
 
   function fillContact(region) {
@@ -84,7 +88,7 @@
     const rows = state.base.rows || [];
     return storeList(region).map((store) => {
       const orders = rows.filter((row) => state.isUnbilled(row) && state.code(row.channel) === store.id
-        && (state.orderType === "all" || state.matchesType(row, state.orderType)));
+        && state.matchesType(row, supervisorOrderType));
       const delivery = orders.filter((row) => state.matchesType(row, "address")).length;
       const pickup = orders.filter((row) => state.matchesType(row, "pickup")).length;
       const other = orders.length - delivery - pickup;
@@ -127,6 +131,17 @@
     context.fillStyle = "#70d0ff";
     context.font = "bold 16px Segoe UI, Arial";
     context.fillText("SFERA  /  PORTAL DE PEDIDOS", 38, 38);
+    const modality = selectedModality().toLocaleUpperCase("pt-BR");
+    const badgeText = `TIPO DO BACKLOG: ${modality}`;
+    context.font = "bold 15px Segoe UI, Arial";
+    const badgeWidth = context.measureText(badgeText).width + 32;
+    context.fillStyle = "#168dcc";
+    context.beginPath();
+    context.roundRect(width - badgeWidth - 38, 20, badgeWidth, 38, 10);
+    context.fill();
+    context.fillStyle = "#fff";
+    context.textAlign = "center";
+    context.fillText(badgeText, width - badgeWidth / 2 - 38, 45);
     context.fillStyle = "#fff";
     context.font = "bold 32px Segoe UI, Arial";
     context.fillText("Backlog por loja", 38, 88);
@@ -203,8 +218,14 @@
     const importedDate = importedAt ? new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date(importedAt)) : "";
     const importedTime = importedAt ? new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(new Date(importedAt)) : "";
     $("#supervisorSummary").textContent = region
-      ? `${stores.length} loja(s) na regional · ${total} pedido(s) em aberto na última base importada.`
+      ? `${stores.length} loja(s) na regional · ${total} pedido(s) em aberto de ${modality} na última importação dessa modalidade.`
       : "Selecione uma regional para visualizar o backlog.";
+    $("#supervisorTypeActive").textContent = `Exibindo: ${selectedModality()}`;
+    root.querySelectorAll("[data-supervisor-type]").forEach((button) => {
+      const active = button.dataset.supervisorType === supervisorOrderType;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
     $("#supervisorMessage").value = region && supervisor && importedAt
       ? `Olá, ${supervisor}. Segue o backlog de ${modality} da ${region}, com os pedidos em aberto e as datas dos que estão atrasados (mais de 3 dias úteis sem faturamento ou cancelamento). Atualizado em ${importedDate} às ${importedTime}.`
       : "";
@@ -305,6 +326,12 @@
 
   window.SferaSupervisorMessagesMount = function (portalRoot) {
     root = portalRoot;
+    root.querySelectorAll("[data-supervisor-type]").forEach((button) => {
+      button.onclick = () => {
+        supervisorOrderType = button.dataset.supervisorType === "pickup" ? "pickup" : "address";
+        render();
+      };
+    });
     $("#supervisorRegional").onchange = () => {
       fillContact($("#supervisorRegional").value);
       render();
