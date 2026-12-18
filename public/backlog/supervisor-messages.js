@@ -142,6 +142,8 @@
     context.fillStyle = "#fff";
     context.textAlign = "center";
     context.fillText(badgeText, width - badgeWidth / 2 - 38, 45);
+    // O alinhamento central do selo não pode vazar para os textos do cabeçalho.
+    context.textAlign = "left";
     context.fillStyle = "#fff";
     context.font = "bold 32px Segoe UI, Arial";
     context.fillText("Backlog por loja", 38, 88);
