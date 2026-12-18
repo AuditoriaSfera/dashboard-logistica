@@ -36,6 +36,49 @@ function readSnapshot() {
 }
 
 const normalizeStore = (value: unknown) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const EXCLUDED_STORE_CODES = new Set(["25230"]);
+const EXCLUDED_STORE_NAMES = new Set([normalizeStore("LIVA COSMETICOS E PERFUMARIA LTDA")]);
+function isExcludedStore(row: any) {
+  return EXCLUDED_STORE_CODES.has(String(row?.storeCode ?? row?.store_code ?? "").trim())
+    || EXCLUDED_STORE_NAMES.has(normalizeStore(row?.store));
+}
+
+function removeExcludedStore(snapshot: any) {
+  if (!snapshot || typeof snapshot !== "object") return snapshot;
+  const indicators = Object.fromEntries(Object.entries(snapshot.indicators || {}).map(([id, rawIndicator]: [string, any]) => [id, {
+    ...rawIndicator,
+    records: (rawIndicator.records || []).filter((row: any) => !isExcludedStore(row)),
+    ranking: (rawIndicator.ranking || []).filter((row: any) => !isExcludedStore(row)),
+    placementRanking: (rawIndicator.placementRanking || []).filter((row: any) => !isExcludedStore(row)),
+    trend: (rawIndicator.trend || []).filter((row: any) => !isExcludedStore(row)),
+  }]));
+  const stores = (snapshot.stores || []).filter((row: any) => !isExcludedStore(row));
+  const orders = snapshot.orders && typeof snapshot.orders === "object" ? {
+    ...snapshot.orders,
+    stores: (snapshot.orders.stores || []).filter((row: any) => !isExcludedStore(row)),
+    daily: (snapshot.orders.daily || []).filter((row: any) => !isExcludedStore(row)),
+    records: (snapshot.orders.records || []).filter((row: any) => !isExcludedStore(row)),
+  } : snapshot.orders;
+  const quality = snapshot.quality && typeof snapshot.quality === "object" ? {
+    ...snapshot.quality,
+    issues: (snapshot.quality.issues || []).filter((row: any) => !isExcludedStore(row)),
+  } : snapshot.quality;
+  return {
+    ...snapshot,
+    stores,
+    indicators,
+    alerts: (snapshot.alerts || []).filter((row: any) => !isExcludedStore(row)),
+    quality,
+    filters: { ...snapshot.filters, stores: stores.map((row: any) => row.store) },
+    meta: {
+      ...snapshot.meta,
+      storeCount: stores.length,
+      recordCount: Object.values(indicators).reduce((sum: number, indicator: any) => sum + (indicator.records?.length || 0), 0),
+    },
+    orders,
+  };
+}
+
 const isGeneralSummaryStore = (value: unknown) => {
   const label = normalizeStore(value).replace(/[^a-z0-9]+/g, " ").trim();
   return label === "geral" || label === "resultado geral" || label === "total geral" || label === "nps total";
@@ -143,7 +186,7 @@ export async function GET(request: Request) {
       : withoutGeneralSummaryRows;
     const withReceiving = sql ? applyReceivingRegisterToDashboard(withArruamento, await listReceivingInvoices(sql)) : withArruamento;
     const overdueEvents = source === "file-fallback" ? [] : await listRetiradaOverdueEvents();
-    const snapshot = applyRetiradaOverdueEvents(withReceiving, overdueEvents);
+    const snapshot = removeExcludedStore(applyRetiradaOverdueEvents(withReceiving, overdueEvents));
     return NextResponse.json(scopeForUser(snapshot, access.user), { headers: { "x-data-source": source, "cache-control": "no-store" } });
   }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Falha ao carregar os dados." }, { status: 503 }); }
